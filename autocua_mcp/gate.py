@@ -15,10 +15,11 @@ from .core import _tool_err, _tool_ok, logger, mcp
 
 # What only looks at AutoCua itself, or ends something: allowed while everything is stopped.
 WHILE_STOPPED = {"safety_status", "action_log", "autocua_status", "autocua_list_models", "agent_run_status", "agent_run_list",
-                 "agent_run_stop", "desktop_watch_stop", "browser_stop_scanner"}
+                 "agent_run_stop", "desktop_watch_stop", "browser_stop_scanner", "shell_job_status", "shell_job_output", "shell_job_stop"}
 # Tools with a rule of their own, by safety.rules.TOOLS. Those that act in a program ask by that program, where they do.
 RULES = {"shell_run": "shell", "agent_screen_run_shell": "shell", "android_adb": "adb", "android_scan": "adb",
-         "browser_launch": "browser", "browser_open_url": "browser", "browser_bind_tab": "browser", "agent_run_start": "agent_run"}
+         "browser_launch": "browser", "browser_open_url": "browser", "browser_bind_tab": "browser", "agent_run_start": "agent_run",
+         "shell_job_start": "shell", "clipboard_get": "clipboard", "clipboard_set": "clipboard"}
 
 
 def _may(tool: str, arguments: dict[str, Any], caller: str) -> None:
@@ -84,7 +85,7 @@ async def _gate(ctx, call_next):
     finally:
         # A refusal further in, by the program: the controller noted it.
         status = "refused" if row.get("status") == "refused" else status
-        for name in ("text", "task", "query", "expect_text", "api_key", "pattern", "content"):    # what it says may have it in it
+        for name in ("text", "task", "query", "expect_text", "api_key", "pattern", "content", "message", "question", "data"):    # what it says may have it in it
             given = arguments.get(name)
             if error and isinstance(given, str) and len(given) > 2:
                 error = error.replace(given, "...")

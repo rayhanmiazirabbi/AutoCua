@@ -92,6 +92,10 @@ for _dll, _name, _gives, _takes in (
         (_user32, "SendMessageW", ctypes.c_ssize_t, (_H, _U, _W, _L)),
         (_user32, "PostQuitMessage", None, (_I,)),
         (_user32, "GetMessageW", _I, (ctypes.POINTER(wintypes.MSG), _H, _U, _U)),
+        (_user32, "PeekMessageW", _B, (ctypes.POINTER(wintypes.MSG), _H, _U, _U, _U)),
+        (_user32, "WindowFromPoint", _H, (wintypes.POINT,)),
+        (_user32, "GetAncestor", _H, (_H, _U)),
+        (_user32, "GetWindowRect", _B, (_H, _RECT)),
         (_user32, "IsDialogMessageW", _B, (_H, ctypes.POINTER(wintypes.MSG))),
         (_user32, "TranslateMessage", _B, (ctypes.POINTER(wintypes.MSG),)),
         (_user32, "DispatchMessageW", ctypes.c_ssize_t, (ctypes.POINTER(wintypes.MSG),)),
@@ -538,6 +542,48 @@ def show(front=False):
         return bool(_viewer.hwnd) and not _viewer._ended
 
 
+def hide():
+    """Close the window, as its Close button does: the icon by the clock and the Agent screen stay. Gives whether it was
+    there. Only this process's: another one's may be what the user is watching."""
+    found = [hwnd for hwnd in _windows(os.getpid()) if _user32.IsWindowVisible(hwnd)]
+    for hwnd in found:
+        _user32.PostMessageW(hwnd, 0x0010, 0, 0)
+    end = time.monotonic() + 2
+    while any(_user32.IsWindowVisible(hwnd) for hwnd in found) and time.monotonic() < end:
+        time.sleep(0.02)
+    return bool(found)
+
+
+def status():
+    """Whether the user can see this process's window now. `share`: how much of it is on the screen with nothing over it, 0 to 1."""
+    hwnd = next((h for h in _windows(os.getpid()) if _user32.IsWindowVisible(h)), None)
+    if hwnd is None:
+        return {"open": False}
+    if _user32.IsIconic(hwnd):
+        return {"open": True, "minimized": True, "share": 0.0}
+    box, before = wintypes.RECT(), _user32.SetThreadDpiAwarenessContext(-4)
+    try:
+        _user32.GetWindowRect(hwnd, ctypes.byref(box))
+        points = [wintypes.POINT(box.left + (box.right - box.left) * x // 10, box.top + (box.bottom - box.top) * y // 10)
+                  for x in range(1, 10) for y in range(1, 10)]
+        seen = sum(_user32.GetAncestor(_user32.WindowFromPoint(point), 2) == hwnd for point in points)
+    finally:
+        _user32.SetThreadDpiAwarenessContext(before)
+    return {"open": True, "minimized": False, "share": round(seen / len(points), 2)}
+
+
+def _windows(only=None):
+    """Every process's viewer on this desktop, or that of the process `only`."""
+    hwnd, pid = None, wintypes.DWORD()
+    while True:
+        hwnd = _user32.FindWindowExW(None, hwnd, _CLASS, None)
+        if not hwnd:
+            return
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if only in (None, pid.value):
+            yield hwnd
+
+
 def wait_by_the_clock():
     """Only the icon and the notice, without the window; one that is there already stays as it is."""
     global _viewer
@@ -558,11 +604,8 @@ atexit.register(_end)
 
 def main():
     """Bring back the viewer of every process that has one, hidden or not."""
-    found, hwnd = 0, None
-    while True:
-        hwnd = _user32.FindWindowExW(None, hwnd, _CLASS, None)
-        if not hwnd:
-            break
+    found = 0
+    for hwnd in _windows():
         pid = wintypes.DWORD()
         _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         _user32.AllowSetForegroundWindow(pid.value)

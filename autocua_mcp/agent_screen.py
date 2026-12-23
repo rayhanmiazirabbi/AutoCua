@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import time
 from typing import Any
 
 import anyio
@@ -12,6 +13,7 @@ from .core import BASE_DIR, STATE, _check_element, _com_initialized, _new_scan_i
 
 
 _caller: contextvars.ContextVar[str] = contextvars.ContextVar("autocua_caller", default="")
+_viewer_shown: float | None = None      # when agent_screen_viewer last showed it
 _LIBRARIES = {"node", "undici", "python-httpx", "python-requests", "aiohttp", "axios", "mozilla", "mcp", "python", "go-http-client",
               "bun", "deno", "curl", "powershell"}
 
@@ -64,17 +66,41 @@ def _wait_for_user() -> None:
 
 
 @mcp.tool()
-async def agent_screen_viewer() -> CallToolResult:
-    """Show the live viewer of the Agent Screen on the user's own screen. They watch there without disturbing you, and can
-    take the Agent Screen over and hand it back. Offer it when you are stuck on something only they can do (a sign-in, a CAPTCHA)."""
+async def agent_screen_viewer(action: str = "show") -> CallToolResult:
+    """The live viewer of the Agent Screen on the user's own screen. They watch there without disturbing you, and can
+    take the Agent Screen over and hand it back. Offer it when you are stuck on something only they can do (a sign-in, a CAPTCHA).
+    `action`: show, status, or close (only the window: the Agent Screen goes on).
+    Each answers with `viewer`: whether it is open, and `share`, how much of it is on the screen with nothing over it (1 is all). `turn`
+    is user while they have taken the Agent Screen over. `user_active_since_shown` says whether a key or the mouse moved since it was
+    last shown: only a sign that they are there. To be sure, ask with `user_ask`."""
 
     def _run():
-        with STATE.agent_screen_lock:
-            from AutoCua.agent_screen.windows import viewer
-            from AutoCua.agent_screen.windows.service import agent_screen
+        from AutoCua.agent_screen.windows import turns, viewer
+        from AutoCua.agent_screen.windows.service import agent_screen, running
 
-            agent_screen()
-            return {"ok": viewer.show()}
+        global _viewer_shown
+        act = action.strip().lower()
+        if act not in ("show", "status", "close"):
+            raise ValueError("action is show, status or close")
+        good = True
+        if act == "show":
+            with STATE.agent_screen_lock:
+                agent_screen()
+                good = viewer.show()
+            _viewer_shown = time.monotonic()
+            for _ in range(40):                 # its window comes up on a thread of its own
+                if viewer.status()["open"]:
+                    break
+                time.sleep(0.05)
+        elif act == "close":
+            viewer.hide()
+        told: dict[str, Any] = {"ok": good, "viewer": viewer.status(), "agent_screen_running": running() is not None, "turn": turns.state()}
+        if _viewer_shown is not None:
+            from AutoCua.windows.engine import user
+
+            told["shown_seconds_ago"] = round(time.monotonic() - _viewer_shown, 1)
+            told["user_active_since_shown"] = user.idle_seconds() < time.monotonic() - _viewer_shown
+        return told
 
     try:
         return _tool_ok(await anyio.to_thread.run_sync(_run))

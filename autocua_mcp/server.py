@@ -14,7 +14,8 @@ from starlette.requests import Request
 from mcp.server.transport_security import TransportSecuritySettings
 
 from . import __version__ as MCP_WRAPPER_VERSION
-from . import agent_screen, android, browser, desktop, elements, files, resources, runs, shell_web, status, windows  # noqa: F401  their tools
+from . import agent_screen, android, apps, browser, desktop, elements, files, jobs, printing, resources, runs, shell_web, status  # noqa: F401  their tools
+from . import transfer, user, windows  # noqa: F401
 from . import gate
 from .core import logger, mcp
 

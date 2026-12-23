@@ -3,7 +3,10 @@
 ask() shows it in a process of its own (this file, run by itself) and waits. Only a hand on a real mouse answers it: the
 window has no buttons a program could press, takes no messages and no keys as an answer, and drops clicks that programs
 make (SendInput marks them so). The guard refuses an agent's click on it besides. The price: it cannot be answered through
-remote control programs, which click the same way. No answer in time is a no."""
+remote control programs, which click the same way. No answer in time is a no.
+
+Question shows an agent's own question in the same way, with the agent's answers as buttons. It is at the top of the screen
+and says who asks: it cannot be taken for the one above, and its answer allows nothing."""
 import ctypes
 import json
 import os
@@ -17,6 +20,7 @@ CLASS = "AutoCuaQuestion"
 WAIT = 45                   # seconds, short of an MCP client's timeout
 SAYS = {10: "once", 11: "always"}
 _BUTTONS = (("Allow once", 10), ("Always allow", 11), ("Don't allow", 12))
+_OWN = 20                   # the code of the first of an agent's own choices
 _EARLY = 0.7                # seconds in which a click was meant for what was there before
 _one = threading.Lock()
 
@@ -34,6 +38,45 @@ def ask(what, wait=WAIT):
         return ""
     finally:
         _one.release()
+
+
+class Question:
+    """An agent's question on the user's screen, with `choices` and "Not now" to answer it. It waits for nobody: look at
+    `answer`. It goes with an answer, after `stays` seconds, and when the user stops everything."""
+
+    def __init__(self, who, text, choices, stays):
+        self.choices, self.ended = [*choices, None], threading.Event()
+        self.answer = self.why = None           # why there is no answer: "not now", "no answer", "stopped" or "failed"
+        self._shown = subprocess.Popen(
+            [sys.executable, "-I", os.path.abspath(__file__),
+             json.dumps({"what": text, "wait": stays, "title": f"{who or 'The agent'} asks", "choices": [*choices, "Not now"]})],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+        threading.Thread(target=self._watch, name="autocua-question", daemon=True).start()
+
+    def _watch(self):
+        from . import state
+
+        while True:
+            try:
+                code = self._shown.wait(0.25)
+                break
+            except subprocess.TimeoutExpired:
+                if state.stopped():
+                    self.why = "stopped"
+                    self._shown.kill()
+        if self.why is None:
+            number = code - _OWN
+            if 0 <= number < len(self.choices):
+                self.answer = self.choices[number]
+                self.why = "not now" if self.answer is None else None
+            else:
+                self.why = "no answer" if code == 0 else "failed"
+        self.ended.set()
+
+    def close(self):
+        if self._shown.poll() is None:
+            self.why = "closed"
+            self._shown.kill()
 
 
 class Press:
@@ -55,7 +98,7 @@ class Press:
         return None
 
 
-def _show(what, wait):
+def _show(what, wait, asks="Allow AutoCua's agent to do this?", choices=None):
     user32, gdi32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32")
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     H, U, I, L, W = wintypes.HANDLE, wintypes.UINT, ctypes.c_int, wintypes.LPARAM, wintypes.WPARAM
@@ -122,19 +165,23 @@ def _show(what, wait):
     user32.DrawTextW(dc, what, -1, ctypes.byref(room), WORDS | 0x0400)      # DT_CALCRECT
     user32.ReleaseDC(None, dc)
     text_high = min(room.bottom, px(200))
-    high = gap + px(26) + px(8) + text_high + gap + px(36) + px(8) + px(20) + px(8)
+    buttons = [(name, _OWN + n) for n, name in enumerate(choices)] if choices else _BUTTONS
+    rows = len(buttons) if choices else 1           # an agent's choices can be long: one below the other
+    high = gap + px(26) + px(8) + text_high + gap + rows * px(36) + (rows - 1) * px(6) + px(8) + px(20) + px(8)
     area = wintypes.RECT()
     user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(area), 0)
-    left, top = area.right - wide - gap, area.bottom - high - gap
+    left, top = area.right - wide - gap, area.top + gap if choices else area.bottom - high - gap
     each = (wide - 4 * gap) // 3
     row = gap + px(26) + px(8) + text_high + gap
     boxes = [(gap + n * (each + gap), row, gap + n * (each + gap) + each, row + px(36)) for n in range(3)]
+    if choices:
+        boxes = [(gap, row + n * px(42), wide - gap, row + n * px(42) + px(36)) for n in range(rows)]
     began, answer = time.monotonic(), [0]
 
     def button_at(x, y):
         if user32.WindowFromPoint(wintypes.POINT(x, y)) != hwnd:
             return None                             # another window lies over it
-        return next((code for box, (_, code) in zip(boxes, _BUTTONS)
+        return next((code for box, (_, code) in zip(boxes, buttons)
                      if box[0] <= x - left < box[2] and box[1] <= y - top < box[3]), None)
 
     def paint():
@@ -153,13 +200,14 @@ def _show(what, wait):
 
         gdi32.SetBkMode(dc, 1)
         fill((0, 0, wide, high), 0x2B2B2B)
-        write("Allow AutoCua's agent to do this?", (gap, gap, wide - gap, gap + px(26)), 0, title, 0xFFFFFF)
+        write(asks, (gap, gap, wide - gap, gap + px(26)), 0, title, 0xFFFFFF)
         write(what, (gap, gap + px(34), wide - gap, gap + px(34) + text_high), WORDS, plain, 0xE0E0E0)
-        for box, (name, code) in zip(boxes, _BUTTONS):
+        for box, (name, code) in zip(boxes, buttons):
             fill(box, 0x8A5A2B if code == 12 else 0x4A4A4A)
-            write(name, box, 0x25, plain, 0xFFFFFF)                 # centred, one line
+            write(name, (box[0] + px(6), box[1], box[2] - px(6), box[3]), 0x8825, plain, 0xFFFFFF)   # centred, one line, cut with ...
         left_over = max(0, round(wait - (time.monotonic() - began)))
-        write(f"Click with your mouse. No answer in {left_over} s means no.",
+        write(f"Click with your mouse. It goes away in {left_over // 60}:{left_over % 60:02}." if choices else
+              f"Click with your mouse. No answer in {left_over} s means no.",
               (gap, high - px(28), wide - gap, high - px(4)), 0, plain, 0xA0A0A0)
         user32.EndPaint(hwnd, ctypes.byref(ps))
 
@@ -215,4 +263,4 @@ def _show(what, wait):
 
 if __name__ == "__main__":
     told = json.loads(sys.argv[1])
-    sys.exit(_show(told["what"], told["wait"]))
+    sys.exit(_show(told["what"], told["wait"], told["title"], told["choices"]) if told.get("choices") else _show(told["what"], told["wait"]))

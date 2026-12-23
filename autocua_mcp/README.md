@@ -12,6 +12,9 @@ folder this one is in. The `AutoCua` package must be installed with its compiled
 | `desktop.py`, `agent_screen.py`, `browser.py`, `shell_web.py`, `android.py`, `runs.py`, `status.py` | the tools |
 | `windows.py`, `elements.py` | windows and tray icons; find, read, wait for and use elements in the background |
 | `files.py` | find, read, write, edit, copy, move and delete files |
+| `transfer.py` | whole files to and from the caller, zip, checksums, waiting for new files |
+| `jobs.py`, `apps.py` | shell commands that take long; start programs, list and end them |
+| `user.py`, `printing.py` | presence, notices, questions, clipboard; printers |
 | `agent_worker.py` | one agent's run, in a process of its own |
 | `server.py` | HTTP routes, token check, start |
 
@@ -47,6 +50,35 @@ folder this one is in. The `AutoCua` package must be installed with its compiled
 - Other drives (network, USB, exFAT) are not indexed: a search with such a `path` walks that folder.
 - The index starts with the HTTP server. `AUTOCUA_FILE_INDEX=0` turns it off; each search with a `path` then walks.
 
+## Files to and from the caller
+
+| Tool | Does |
+|---|---|
+| `file_download` | any file, in parts of at most 2 MB, as an embedded resource or base64 text. `preview` gives a small picture instead, also of PDF, AI and PSD files where Explorer has previews for them |
+| `file_upload` | any file, at once or in parts. It is at its place only when it is whole; `sha256` checks it |
+| `file_hash` | sha256, sha1 or md5 |
+| `file_archive` | zip, unzip, list. Nothing is written over; an archive with names that lead out of the folder is refused |
+| `file_watch` | wait for new files. It tells of a file once it is whole and closed. What came between two calls is told too |
+
+## Commands, programs, the user
+
+| Tool | Does |
+|---|---|
+| `shell_job_start`, `_status`, `_output`, `_stop` | PowerShell commands that take minutes. Output is kept in `AutoCua_data/shell_jobs` for 7 days |
+| `desktop_launch` | start a program, or open a file, folder or web page: normal, background, minimized or maximized |
+| `process_list`, `process_stop` | what runs; end what was started here, and nothing else |
+| `desktop_screenshot` | also one `window` (behind others too), a `monitor` or a `region` |
+| `user_presence` | idle time, locked, full-screen program |
+| `user_notify`, `user_ask` | a notice by the clock; a question with buttons that only a real mouse can press |
+| `clipboard_get`, `clipboard_set` | text, a picture or files. What a password manager copied is not read |
+| `agent_screen_viewer` | show, status and close |
+| `print_status`, `print_file` | printers and their queues; print a file |
+
+- Jobs are forgotten when the server ends, but their commands go on. A stop, a timeout and "stop everything" end a job with all it
+  started, except programs with a window: there may be unsaved work in them.
+- `process_stop` asks windows to close and answers no "Save changes?". `force` ends the program anyway.
+- PDF and Word files are printed by the program that is set for them. Where that one cannot, `print_file` says so.
+
 ## Rules, stop and log (Windows)
 
 They are in `AutoCua_data/safety`. The code is `AutoCua/windows/safety`.
@@ -62,7 +94,8 @@ count at once.
 {
   "default": "allow",
   "apps": {"KeePass.exe": "block", "C:\\Program Files\\Bank\\bank.exe": "ask"},
-  "tools": {"shell": "ask", "adb": "allow", "browser": "allow", "agent_run": "allow", "files": "allow"},
+  "tools": {"shell": "ask", "adb": "allow", "browser": "allow", "agent_run": "allow", "files": "allow",
+            "clipboard": "allow", "print": "allow"},
   "uac": "block"
 }
 ```
@@ -71,6 +104,8 @@ count at once.
   be answered through remote control programs.
 - To let agents use only some programs, set `default` to `block` and name those with `allow`.
 - `files` is about writing, moving and deleting with the `file_*` tools. Reading and searching are always allowed.
+- `clipboard` is about reading it and putting something on it, `print` about `print_file`. `shell` covers `shell_job_start`, and
+  `desktop_launch` of programs that run commands (cmd, scripts, installers).
 - With a mistake in the file, everything is blocked until it is mended.
 
 **`actions.db`** (SQLite) has a row for each call, for 30 days. Typed text and tasks are not in it, only their length. Commands

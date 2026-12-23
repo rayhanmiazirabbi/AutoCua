@@ -9,6 +9,7 @@ import anyio
 from mcp.types import CallToolResult
 
 from .core import STATE, _check_element, _focus_app, _foreground_title, _grab_primary, _mouse, _new_scan_id, _reencode_b64_if_needed, _refocus_scanned, _resize_image_to_jpeg_b64, _tool_err, _tool_ok, _truncate, mcp
+from .windows import _failed
 
 
 @mcp.tool()
@@ -69,20 +70,48 @@ async def desktop_scan(
 
 
 @mcp.tool()
-async def desktop_screenshot(max_width: int = 1920, quality: int = 85) -> CallToolResult:
-    """Capture a fast raw screenshot of the primary Windows desktop (no UIA scan)."""
+async def desktop_screenshot(
+    max_width: int = 1920, quality: int = 85, window: str | int | None = None, monitor: int | None = None,
+    region: list[int] | None = None,
+) -> CallToolResult:
+    """Capture a fast raw screenshot of the user's desktop (no UIA scan): the primary monitor, or one of these:
+    - `window`: one window by itself, by its hwnd or a part of its title, also when others lie over it. It is not brought to the front.
+      A minimized one has no picture.
+    - `monitor`: 1 is the primary one, 2 and on the others, 0 all of them in one picture.
+    - `region`: [left, top, right, bottom] in screen pixels. A small one comes in full sharpness, for small text.
+    `place` in the answer is where on the screen the picture is from: a point (x, y) of the picture is at
+    left + x * (right - left) / returned width, and so for y. `monitors` lists them."""
 
     def _run():
-        img = _grab_primary()
+        if sum(one is not None for one in (window, monitor, region)) > 1:
+            raise ValueError("Give one of window, monitor and region")
+        more: dict[str, Any] = {}
+        if window is None and monitor is None and region is None:
+            img = _grab_primary()
+        else:
+            from AutoCua.windows.engine import shots, windowing
+
+            if window is not None:
+                hwnd = windowing.resolve(window)
+                img, place = shots.of_window(hwnd)
+                more["window"] = windowing.describe(hwnd)
+            elif monitor is not None:
+                img, place = shots.of_monitor(monitor)
+            else:
+                if len(region) != 4:
+                    raise ValueError("region is [left, top, right, bottom]")
+                img, place = shots.of_region(*region)
+            more["place"] = dict(zip(("left", "top", "right", "bottom"), place))
+            more["monitors"] = shots.listed()
         orig_size = [img.width, img.height]
         b64, w, h = _resize_image_to_jpeg_b64(img, max_width=max_width, quality=quality)
-        return {"ok": True, "original_size": orig_size, "returned_size": [w, h]}, b64
+        return {"ok": True, "original_size": orig_size, "returned_size": [w, h], **more}, b64
 
     try:
         payload, b64 = await anyio.to_thread.run_sync(_run)
         return _tool_ok(payload, b64)
     except Exception as exc:
-        return _tool_err(f"{type(exc).__name__}: {exc}")
+        return _failed(exc)
 
 
 @mcp.tool()

@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 KEEP_DAYS = 30
 _PLAIN = {"action", "direction", "shortcut", "element_id", "app_id", "scan_id", "mode", "provider", "model", "speed", "thinking",
           "job_id", "session_id", "port", "tab_index", "x", "y", "end_x", "end_y", "clicks", "headless", "serial", "full",
-          "ocr", "scan", "fps"}
+          "ocr", "scan", "fps", "watch_id", "upload_id", "question_id", "printer", "window_state", "sort"}
 _SECRET = re.compile(
     r"(?i)(\b[\w-]*(?:passw(?:or)?d|pwd|secret|token|api[_-]?key|authorization|credential)[\w-]*[\"']?\s*[:=\s]\s*(?:bearer\s+|basic\s+)?)"
     r"(\"[^\"]*\"|'[^']*'|[^\s\"']+)")
@@ -47,7 +47,7 @@ def safe_arguments(arguments):
             continue
         if name in ("command", "args"):
             kept[name] = without_secrets(" ".join(map(str, value)) if isinstance(value, list) else value)[:500]
-        elif name in ("path", "paths", "to"):       # which files were changed
+        elif name in ("path", "paths", "to", "target", "cwd"):       # which files were changed
             kept[name] = without_secrets(", ".join(map(str, value)) if isinstance(value, list) else value)[:500]
         elif name == "url":
             try:

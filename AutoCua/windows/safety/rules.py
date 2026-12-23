@@ -6,14 +6,15 @@ import os
 from . import state
 
 ANSWERS = ("allow", "ask", "block")
-TOOLS = ("shell", "adb", "browser", "agent_run", "files")
+TOOLS = ("shell", "adb", "browser", "agent_run", "files", "clipboard", "print")
 DEFAULT = {
     "_help": [
         "Each rule is allow, ask or block. ask shows a question on your screen; no answer means no.",
         "default: programs that apps does not name.",
         "apps: by file name ('notepad.exe', any program of that name) or full path (that one only; it wins).",
         "tools: shell (commands), adb (Android), browser (Chrome tools), agent_run (starting an agent),",
-        "files (writing, moving and deleting them with the file tools; reading is always allowed).",
+        "files (writing, moving and deleting them with the file tools; reading is always allowed),",
+        "clipboard (reading it and putting something on it), print (sending something to a printer).",
         "uac: allow or block. block leaves Windows' administrator prompts to you.",
         "Changes count at once. If this file has a mistake in it, everything is blocked until it is mended.",
     ],

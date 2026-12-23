@@ -10,7 +10,8 @@ from .core import STATE, _tool_err, _tool_ok, mcp
 
 @mcp.tool()
 async def shell_run(command: str, cwd: str | None = None) -> CallToolResult:
-    """Execute a command using AutoCua's Rust `Sandbox` (`AutoCua.coder.Sandbox`)."""
+    """Execute a command using AutoCua's Rust `Sandbox` (`AutoCua.coder.Sandbox`).
+    It waits until the command ends: for one that takes minutes use `shell_job_start`."""
 
     def _run():
         with STATE.shell_lock:

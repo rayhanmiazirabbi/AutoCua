@@ -555,6 +555,8 @@ mcp = MCPServer(
         "Pass `app` with desktop typewrite/hotkey so the keys reach that window. Prefer `agent_screen_*` tools "
         "for isolated desktop automation that does not steal the user's cursor. For autonomous multi-step "
         "agent runs, use `agent_run_start` and poll `agent_run_status`. For files use the `file_*` tools, not the shell: "
-        "`file_search` finds names on all drives at once, `file_grep` finds text."
+        "`file_search` finds names on all drives at once, `file_grep` finds text, `file_download` and `file_upload` move whole files "
+        "(PDF, pictures) and `file_watch` waits for a new one. Commands that take minutes go to `shell_job_start`. Look at `user_presence` "
+        "before you open windows on the user's desktop; `user_ask` asks them something there, `user_notify` tells them."
     ),
 )

@@ -127,24 +127,35 @@ def _decode(raw: bytes) -> tuple[str, str]:
 
 
 def _put(path: str, raw: bytes) -> None:
-    """All of it or nothing: written beside the file, then put in its place with the old one's rights kept."""
+    """All of it or nothing: written beside the file, then put in its place."""
     path = os.path.realpath(path)
-    part = f"{path}.{uuid.uuid4().hex[:8]}.part"
+    part = _part_of(path)
     try:
         with open(part, "xb") as out:
             out.write(raw)
             out.flush()
             os.fsync(out.fileno())
-        if sys.platform == "win32" and os.path.exists(path):
-            replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
-            replace.argtypes = [ctypes.c_wchar_p] * 3 + [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
-            if not replace(path, part, None, 0, None, None):
-                raise ctypes.WinError(ctypes.get_last_error())
-        else:
-            os.replace(part, path)
+        _place(part, path)
     finally:
         if os.path.exists(part):
             os.remove(part)
+
+
+def _part_of(path: str) -> str:
+    return f"{path}.{uuid.uuid4().hex[:8]}.part"
+
+
+def _place(part: str, path: str, new: bool = False) -> None:
+    """A written file in the place of another, with the old one's rights kept. `new`: an error if there is one."""
+    if new:
+        os.rename(part, path)           # on Windows it never writes over
+    elif sys.platform == "win32" and os.path.exists(path):
+        replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+        replace.argtypes = [ctypes.c_wchar_p] * 3 + [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+        if not replace(path, part, None, 0, None, None):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        os.replace(part, path)
 
 
 # ---- find
