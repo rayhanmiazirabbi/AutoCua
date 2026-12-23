@@ -414,6 +414,8 @@ class ServerState:
     desktop_scan_id: str = ""
     desktop_scan_hwnd: int | None = None    # the app window in front at that scan
 
+    found: dict[str, Any] = field(default_factory=dict)     # desktop_find's elements by id. Only for the desktop's thread
+
     desktop_watch: Any = None               # engine.runtime.Runtime while desktop_watch_start is on
     watch_lock: threading.Lock = field(default_factory=threading.Lock)
 

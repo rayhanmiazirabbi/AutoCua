@@ -106,43 +106,62 @@ async def desktop_ocr() -> CallToolResult:
 
 @mcp.tool()
 async def desktop_list_windows() -> CallToolResult:
-    """List visible top-level Windows application windows with hwnd, class, title, rect, and foreground flag."""
+    """List the app windows of the user's desktop, front to back: hwnd, title, class, program, state (normal, minimized,
+    maximized), rect, and which is in front."""
 
     def _run():
-        import win32gui
+        from AutoCua.windows.engine import windowing
 
-        fg = win32gui.GetForegroundWindow()
-        windows: list[dict[str, Any]] = []
-
-        def _cb(hwnd, _):
-            if not win32gui.IsWindowVisible(hwnd):
-                return True
-            title = win32gui.GetWindowText(hwnd) or ""
-            if not title.strip():
-                return True
+        windows = []
+        for hwnd in windowing.shown():
             try:
-                rect = win32gui.GetWindowRect(hwnd)
-                cls = win32gui.GetClassName(hwnd)
-            except Exception:
-                return True
-            windows.append(
-                {
-                    "hwnd": hwnd,
-                    "title": title,
-                    "class": cls,
-                    "rect": {"left": rect[0], "top": rect[1], "right": rect[2], "bottom": rect[3]},
-                    "foreground": hwnd == fg,
-                }
-            )
-            return True
-
-        win32gui.EnumWindows(_cb, None)
+                windows.append(windowing.describe(hwnd))
+            except Exception:               # it closed just now
+                continue
         return {"ok": True, "count": len(windows), "windows": windows}
 
     try:
         return _tool_ok(await anyio.to_thread.run_sync(_run))
     except Exception as exc:
         return _tool_err(f"{type(exc).__name__}: {exc}")
+
+
+def _use_found(element_id: str, expect_name: str | None) -> str | None:
+    """Bring the window of an element of desktop_find to the front, and give the controller the element as it is now.
+    Gives the window's title if it had to be brought there."""
+    import win32gui
+
+    from AutoCua.windows.engine import locate
+    from AutoCua.windows.tree.element import Rect, UIAWrapper, uia_element_info
+
+    found = STATE.found.get(element_id)
+    if found is None:
+        raise ValueError(f"Element {element_id} is not known: call desktop_find again")
+    if expect_name is not None and expect_name.strip().lower() not in found["name"].lower():
+        raise ValueError(f"Element {element_id} is {found['name'][:120]!r}, not {expect_name!r}. Nothing was done")
+    raw = found["raw"]
+    if not win32gui.IsWindow(found["hwnd"]) or (raw is not None and locate.read(raw) is None):
+        raise ValueError(f"Element {element_id} is gone. Nothing was done")
+    front = _refocus_scanned(found["hwnd"])
+    rect, now = found["rect"], {}
+    if raw is not None:
+        now = locate.read(raw)
+        if now and not now["visible"]:          # further down in a list: brought into view, if its program can
+            try:
+                api = locate._tree().UIAutomationClient
+                raw.GetCurrentPattern(10017).QueryInterface(api.IUIAutomationScrollItemPattern).ScrollIntoView()
+                time.sleep(0.2)
+                now = locate.read(raw)
+            except Exception:
+                pass
+        if not now or not now["rect"]:
+            raise ValueError(f"Element {element_id} is gone. Nothing was done")
+        rect = now["rect"]
+    STATE.desktop_controller.elements_mapping[element_id] = {
+        "element": UIAWrapper(uia_element_info.UIAElementInfo(raw)) if raw is not None else None, "rect": Rect(*rect),
+        "visible_rect": Rect(*rect), "name": found["name"], "aria_role": "", "type": found["type"], "value": None, "visibility": "full",
+        "clipped_by": None, "active": now.get("enabled", True), **({"picture": found["picture"]} if raw is None else {})}
+    return front
 
 
 @mcp.tool()
@@ -173,8 +192,9 @@ async def desktop_action(
     Every scan numbers the elements anew. Pass the `scan_id` the element_id came with, and `expect_name` (a part
     of the element's name): a stale or wrong element is then refused instead of pressed.
     `foreground` in the answer is the window in front afterwards, `refocused` one that had to be brought back.
+    An `element_id` of `desktop_find` (f1, f2, ...) works as well: its own window comes to the front, and it needs no `scan_id`.
     Supported `action` values:
-    - click, double_click, triple_click, right_click (requires `element_id` from `desktop_scan`)
+    - click, double_click, triple_click, right_click (requires `element_id` from `desktop_scan` or `desktop_find`)
     - input (requires `element_id` and `text`)
     - scroll (requires `element_id` and `direction`: up/down/left/right)
     - typewrite (requires `text`)
@@ -193,13 +213,15 @@ async def desktop_action(
             cs.expected = {key: value for key, value in (
                 ("want_text", expect_text), ("want_window", expect_window),
                 ("cap", min(60.0, max(0.1, wait_seconds)) if wait_seconds else None)) if value}
-            if element_id is not None:
+            if element_id is not None and str(element_id).startswith("f"):
+                notes["refocused"] = _use_found(str(element_id), expect_name)
+            elif element_id is not None:
                 _check_element("desktop_scan", STATE.desktop_scan_id, cs.elements_mapping,
                                str(element_id), scan_id, expect_name)
             if act not in ("switch_app", "release_all"):
                 if app is not None:
                     notes["refocused"] = _focus_app(app)
-                elif element_id is not None:
+                elif element_id is not None and not str(element_id).startswith("f"):
                     notes["refocused"] = _refocus_scanned(STATE.desktop_scan_hwnd)
             if act in ("click", "left_click"):
                 if element_id is None:

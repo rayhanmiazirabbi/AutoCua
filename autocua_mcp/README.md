@@ -10,8 +10,25 @@ folder this one is in. The `AutoCua` package must be installed with its compiled
 | `core.py` | settings, helpers, the state between calls, the server object |
 | `gate.py` | what every tool call passes: stop, rules, action log. Tools `safety_status`, `action_log` |
 | `desktop.py`, `agent_screen.py`, `browser.py`, `shell_web.py`, `android.py`, `runs.py`, `status.py` | the tools |
+| `windows.py`, `elements.py` | windows and tray icons; find, read, wait for and use elements in the background |
 | `agent_worker.py` | one agent's run, in a process of its own |
 | `server.py` | HTTP routes, token check, start |
+
+## Windows and elements
+
+| Tool | Does |
+|---|---|
+| `desktop_window` | activate, maximize, minimize, restore, move, resize or close one window. Closing never forces, and reports a "Save changes?" question without answering it |
+| `desktop_tray` | list and click the icons by the clock (Windows 11) |
+| `desktop_find` | find elements by automation id, control id, name, type or class, then by the words on the screen. It gives all that fit, not a guess |
+| `desktop_read_element` | text and state of one element. Never a password |
+| `desktop_wait_for` | wait until an element, text or window comes, goes or changes |
+| `desktop_background_action` | click, type or scroll without the mouse, the keyboard or bringing the window to the front |
+
+- Ids of `desktop_find` (`f1`, `f2`, ...) keep their meaning; numbers of `desktop_scan` change with each scan.
+- Background actions work where a program supports accessibility. Others (games, some web views) may ignore them: the answer then says
+  `unverified`. Shortcuts cannot be sent in the background.
+- An icon by the clock belongs to Windows' taskbar, so a rule for its program does not stop a click on the icon.
 
 ## Rules, stop and log (Windows)
 
