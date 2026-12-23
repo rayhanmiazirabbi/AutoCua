@@ -270,6 +270,7 @@ for _name, _gives, _takes in (
         ("SetActiveWindow", _HWND, (_HWND,)),
         ("IsWindow", _BOOL, (_HWND,)),
         ("IsWindowVisible", _BOOL, (_HWND,)),
+        ("SetFocus", _HWND, (_HWND,)),
         ("IsWindowEnabled", _BOOL, (_HWND,)),
         ("IsIconic", _BOOL, (_HWND,)),
         ("IsZoomed", _BOOL, (_HWND,)),
@@ -500,6 +501,67 @@ def _agent_screen_key_target():
         raise _NotDone(f"{_agent_screen_title(top)} does not answer")
     info = _agent_screen_gui(_agent_screen_thread(top))
     return top, (info.hwndFocus if info is not None and info.hwndFocus else top)
+
+
+def _agent_screen_children(hwnd):
+    """The windows directly inside a window."""
+    found, child = [], _user32.FindWindowExW(hwnd, None, None, None)
+    while child and len(found) < 1000:
+        found.append(child)
+        child = _user32.FindWindowExW(hwnd, child, None, None)
+    return found
+
+
+def _agent_screen_canvas(top):
+    """The canvas of the document an Adobe app shows (Illustrator 2021, measured): the innermost of the largest
+    windows inside its "OWL.Document". None for any other app, and with no document open."""
+    def on_show(hwnd):
+        return [child for child in _agent_screen_children(hwnd) if _user32.IsWindowVisible(child)]
+
+    def area(hwnd):
+        box = wintypes.RECT()
+        _user32.GetWindowRect(hwnd, ctypes.byref(box))
+        return (box.right - box.left) * (box.bottom - box.top)
+
+    level, document = [top], None
+    for _ in range(12):
+        level = [child for hwnd in level for child in on_show(hwnd)]
+        documents = [hwnd for hwnd in level if _agent_screen_class(hwnd) == "OWL.Document"]
+        if documents or not level:
+            document = max(documents, key=area, default=None)
+            break
+    canvas, inside = None, on_show(document) if document else []
+    while inside:
+        canvas = max(inside, key=area)
+        inside = on_show(canvas)
+    return canvas
+
+
+_agent_screen_clicked = None         # the window the last click on the second desktop went to
+
+
+def _agent_screen_shortcut_target():
+    """Where a shortcut goes: as _agent_screen_key_target, but in an Adobe app the document's canvas is given the
+    keyboard first when nothing the agent chose has it. After a file opens there, the focus is left on the app's
+    main window, on a hidden pop-up or in an extension's web panel. Measured in Illustrator 2021: on the main
+    window the app does not see Ctrl (ctrl+minus picked the tool of the minus key), the web panel keeps the keys to
+    itself, and on the canvas every shortcut worked. A panel the agent clicked in keeps its keys."""
+    top, focus = _agent_screen_key_target()
+    theirs = _agent_screen_thread(top)
+    web = _agent_screen_thread(focus) != theirs     # an extension's panel runs on a thread of its own
+    if focus != top and _user32.IsWindowVisible(focus) and not web:
+        return top, focus
+    clicked = _agent_screen_clicked
+    if web and clicked and (clicked == focus or _agent_screen_is_inside(clicked, focus)
+                            or _agent_screen_is_inside(focus, clicked)):
+        return top, focus
+    canvas = _agent_screen_canvas(top)
+    me = _kernel32.GetCurrentThreadId()
+    if not canvas or not _user32.AttachThreadInput(me, theirs, True):
+        return top, focus
+    _user32.SetFocus(canvas)
+    _user32.AttachThreadInput(me, theirs, False)
+    return _agent_screen_key_target()
 
 
 def _agent_screen_read_out(hwnd, gap, turns):
@@ -1076,6 +1138,8 @@ def _agent_screen_click_part(top, target, part, x, y, clicks, takes, right=False
         raise _NotDone(f"{title} takes no click at that place")
     if answer != 3:                                 # 3: "do not make me active"
         _agent_screen_bring_forward(top)
+    global _agent_screen_clicked
+    _agent_screen_clicked = takes
     _agent_screen_post_click(takes, x, y, clicks, right)
     return "right click" if right else ("clicked", "double click", "triple click")[clicks - 1]
 

@@ -2,6 +2,7 @@ import ctypes
 import logging
 import time
 import keyboard
+from PIL import ImageChops
 from interception import Interception, KeyStroke
 
 # Configure logger
@@ -95,7 +96,7 @@ def _keys_on_agent_screen(keys):
     return ctrl, shift, alt, key, extended, wanted
 
 
-def _press_on_agent_screen(keys):
+def _press_on_agent_screen(keys, shortcut=False):
     """The key messages a keyboard's press ends up as, posted to the window that has the focus in the app
     in front on the second desktop, so the app's own loop makes of them what it makes of a real press (its
     shortcuts, its menus, the next field of a form). Runs on a thread that has joined that desktop.
@@ -104,11 +105,13 @@ def _press_on_agent_screen(keys):
     from S). For the time of the press, this thread shares its keyboard state with the app's
     (AttachThreadInput), says there that the held keys are down (SetKeyboardState), and puts both back once
     the app has had its turns at the press. That state is the second desktop's alone: the user's keyboard,
-    and the apps on their desktop, never see it. Alt+F4 is done by its meaning: the window is asked to close."""
+    and the apps on their desktop, never see it. Alt+F4 is done by its meaning: the window is asked to close.
+    With `shortcut` (the hotkey tool), an Adobe app's canvas gets the keyboard first when the agent put it nowhere
+    (_agent_screen_shortcut_target); `input` presses its keys in the field it has just clicked."""
     from .. import service as desk
     user32 = desk._user32
     ctrl, shift, alt, key, extended, wanted = keys
-    top, focus = desk._agent_screen_key_target()
+    top, focus = desk._agent_screen_shortcut_target() if shortcut else desk._agent_screen_key_target()
     title = desk._agent_screen_title(top)
     if alt and not ctrl and not shift and key == 0x73:
         user32.PostMessageW(top, desk._WM_CLOSE, 0, 0)
@@ -184,6 +187,33 @@ def _press_in_parked(hwnd, keys):
     raise desk._NotDone(f"'{wanted}' cannot be pressed in {title} on the Agent screen: it is a Store app there, "
                         "which takes clicks and typed text but no key presses. Use what the app shows for it "
                         "instead (a button, a menu item), or change a text with input")
+
+
+def _agent_screen_picture():
+    """What the Agent screen shows now, or None when no picture can be had: the shortcut goes out all the same."""
+    from ....agent_screen.windows.service import running
+    try:
+        screen = running()
+        return screen.shot() if screen else None
+    except Exception as e:
+        logger.debug("Agent screen: no picture to watch the shortcut by: %r", e)
+        return None
+
+
+def _seen_on_agent_screen(before, seconds=0.6):
+    """Whether the Agent screen looks different from `before` by some time from now. None: it could not be watched.
+    A difference does not prove the shortcut worked (a cursor blinks too); none at all is worth telling."""
+    end = time.monotonic() + seconds
+    while before is not None:
+        now = _agent_screen_picture()
+        if now is None:
+            return None
+        if now.size != before.size or ImageChops.difference(before, now).getbbox():
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.05)
+    return None
 
 
 def _prompt_answered(seconds: float = 1.2) -> bool:
@@ -389,12 +419,19 @@ class HotkeyService:
                 from ..service import _on_second_desktop
                 from ....agent_screen.windows.service import parked_front
                 keys = _keys_on_agent_screen(str(shortcut or ""))
+                before = _agent_screen_picture()
                 parked = parked_front()     # a Store app kept off the user's screen is in front there
                 if parked:
                     _press_in_parked(parked, keys)
                 else:
-                    _on_second_desktop(lambda: _press_on_agent_screen(keys))
-                return {"status": "success", "action": "hotkey", "shortcut": shortcut}
+                    _on_second_desktop(lambda: _press_on_agent_screen(keys, shortcut=True))
+                result = {"status": "success", "action": "hotkey", "shortcut": shortcut}
+                if _seen_on_agent_screen(before) is False:
+                    result["verification"] = "unknown"
+                    result["observed"] = "nothing changed on the Agent screen"
+                    result["message"] = (f"'{shortcut}' was sent, but nothing changed on the Agent screen: it may not "
+                                         "have worked. Check it, or use the app's own menu or button for it.")
+                return result
 
             # Check for UAC shortcuts — route to kernel driver
             normalized = shortcut.lower().replace(" ", "")
