@@ -23,6 +23,8 @@ from ..engine.target import what_changed
 from ..engine import observe
 from ..engine.capture import grab
 from ..engine.verify import Verdict, element_text, wait_for_text
+from ..safety import StopFlag, exe_at, exe_of, guarded
+from ..safety.guard import Refused
 from ...agent_screen.windows.turns import user_there
 
 # Interception mouse constants for UIPI-protected windows
@@ -2060,12 +2062,56 @@ def _agent_screen_push_app(hwnd, stop_event=None):
         screen.parked_take_back(hwnd)
 
 
+# ---- the programs an action would act in, for the user's rules (safety/guard.py)
+
+def _program_there(find):
+    """What find() gives on the agent's own desktop. Not when that cannot be asked: the action is not done then."""
+    try:
+        return _on_second_desktop(find)
+    except _NotDone as e:
+        raise Refused("blocked", f"Nothing was done: {e}") from e
+
+
+def _program_of_element(self, index, *_):
+    info = self.elements_mapping.get(str(index))
+    if info is None:
+        return []                   # the method says so
+    if info.get("parked"):
+        return [exe_of(info["parked"])]
+    if self.agent_screen:           # where _click_on_agent_screen presses
+        rect = info["rect"]
+        x, y = (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
+        return [_program_there(lambda: exe_at(x, y))]
+    rect = info.get("visible_rect") or info["rect"]
+    return [exe_at((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)]
+
+
+def _program_in_front(self, *_):
+    if self.agent_screen:
+        from ...agent_screen.windows import service as screen
+        return [exe_of(screen.parked_front() or next(iter(screen._windows_there(apps=True)), None))]
+    return [exe_of(_user32.GetForegroundWindow())]
+
+
+def _program_of_app(self, app_id):
+    from ..tree.element import AgentScreenScanner, UIElementScanner
+    try:
+        hwnd = (AgentScreenScanner if self.agent_screen else UIElementScanner)._switch_ids.get(int(app_id))
+    except (TypeError, ValueError):
+        hwnd = None
+    return [exe_of(hwnd)] if hwnd else []
+
+
+def _programs_of_drag(self, start_x, start_y, end_x, end_y):
+    return list(dict.fromkeys((exe_at(start_x, start_y), exe_at(end_x, end_y))))
+
+
 class ControllerService:
     def __init__(self, stop_event=None):
         """Initialize the Controller Service"""
         self.elements_mapping = {}  # Will store {index: element_info}
         self.application_name = ""  # Current application name for typing mode detection
-        self.stop_event = stop_event
+        stop_event = self.stop_event = StopFlag(stop_event)     # set, too, while the user has stopped everything
         # What became of each action on the user's screen, in place of a fixed wait (engine/observe.py)
         self.observer = observe.Observer(stop_event)
         self.expected = {}      # what the caller of the next action says will come: want_text, want_window, cap
@@ -2426,6 +2472,7 @@ class ControllerService:
         finally:
             Timings.after_clickinput_wait = before
 
+    @guarded("click", _program_of_element)
     def click(self, index):
         """
         Click on element by index using pywinauto's native click (live coordinates)
@@ -2660,6 +2707,7 @@ class ControllerService:
             # something else wrote to it meanwhile (the user copied something).
             _restore_clipboard(saved, only_if_sequence=ours)
 
+    @guarded("input", _program_of_element, what="Type")
     def input(self, index, value):
         """
         Input text into element by index: click it, clear it, then insert the
@@ -2787,6 +2835,7 @@ class ControllerService:
                 "message": str(e)
             }
 
+    @guarded("double_click", _program_of_element)
     def double_click(self, index):
         """
         Double-click on element by index using pywinauto's native double-click (live coordinates)
@@ -2907,6 +2956,7 @@ class ControllerService:
                 "message": str(e)
             }
     
+    @guarded("triple_click", _program_of_element)
     def triple_click(self, index):
         """
         Triple-click on element by index (select entire line).
@@ -3023,6 +3073,7 @@ class ControllerService:
                 "message": str(e)
             }
 
+    @guarded("right_click", _program_of_element)
     def right_click(self, index):
         """
         Right-click on element by index using pywinauto's native right-click (live coordinates)
@@ -3143,6 +3194,7 @@ class ControllerService:
                 "message": str(e)
             }
             
+    @guarded("scroll", _program_of_element)
     def scroll(self, index, direction):
         """
         Scroll an element in a specified direction
@@ -3235,6 +3287,7 @@ class ControllerService:
                 "message": str(e)
             }
     
+    @guarded("drag", _programs_of_drag)
     def drag(self, start_x, start_y, end_x, end_y):
         """
         Drag mouse from start position to end position.
@@ -3277,6 +3330,7 @@ class ControllerService:
     # The Agent screen itself (agent_screen/windows/service.py) only makes that desktop. The clicks and the
     # typed text are this file's own code: the part "Agent screen" above the class.
 
+    @guarded("switch_app", _program_of_app, what="Change to")
     def switch_app(self, app_id):
         """switch_app: an app of <switch_app> on top, by its id there: on your screen, or on the Agent screen
         on the agent's own desktop (tool/switch_app/service.rs). A Store app kept off the user's screen is
@@ -3468,6 +3522,7 @@ class ControllerService:
             logger.debug("Agent screen: the field could not be read back: %r", e)
             return Verdict("unknown", f"could not observe: {e}")
 
+    @guarded("typewrite", _program_in_front, what="Type")
     def typewrite(self, text):
         """
         Type text directly into currently focused location (no element targeting).

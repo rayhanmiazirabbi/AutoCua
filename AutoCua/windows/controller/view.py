@@ -17,6 +17,7 @@ from .scratchpad.service import ScratchpadService
 from .tool import ShellService
 from .hotkey.service import HotkeyService
 from ..engine import observe
+from .. import safety
 from AutoCua.universal_tool.web import WebService
 from .tool.screenshot import ScreenshotService
 try:
@@ -1014,6 +1015,26 @@ class ControllerView:
         if turn is not None:
             turn.__exit__(None, None, None)
 
+    @staticmethod
+    def _not_allowed(item):
+        """What the user's rules say against a command or a sub-agent, or None."""
+        kind = item.get("type")
+        try:
+            if kind == "shell":
+                command = safety.log.without_secrets(item.get("value") or "")
+                safety.check("shell", f"Run a command: {command[:200]}")
+                safety.log.write("controller", "started", action="shell", arguments={"command": command[:500]})
+            elif kind == "sub_agent":
+                agent = item.get("agent_type", "coder_agent")
+                rule = {"coder_agent": "shell", "browser_agent": "browser", "android_agent": "adb"}.get(agent)
+                if rule:
+                    safety.check(rule, f"Start a {agent.replace('_', ' ')}")
+                    safety.log.write("controller", "started", action=agent)
+        except safety.Refused as e:
+            safety.log.write("controller", "refused", action=kind, error=str(e))
+            return e.result(kind)
+        return None
+
     def _route_action(self, action_data):
         """
         Route actions to appropriate service based on action type
@@ -1036,7 +1057,7 @@ class ControllerView:
 
             for action_item in action_data:
                 # Check stop before every action
-                if self.stop_event and self.stop_event.is_set():
+                if (self.stop_event and self.stop_event.is_set()) or safety.stopped():
                     self.controller_service.release_all_inputs()
                     return {"status": "stopped", "action": "stop", "message": "Stopped by user"}
 
@@ -1086,6 +1107,12 @@ class ControllerView:
                         refused = self._start_turn(action_item)
                     if refused:
                         return refused
+
+                # The user's rules for commands and sub-agents. What acts on the screen asks where it does (safety/guard.py).
+                refused = self._not_allowed(action_item)
+                if refused:
+                    results.append(refused)
+                    return refused
 
                 if action_type == "left_click":
                     element_id = action_item.get("id")

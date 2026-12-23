@@ -5,6 +5,9 @@ import keyboard
 from PIL import ImageChops
 from interception import Interception, KeyStroke
 
+from ...safety import Refused, exe_of, guarded, uac_allowed
+from ...safety.guard import leave_prompt_to_user, not_stopped, note_action, prompt_up
+
 # Configure logger
 logger = logging.getLogger(__name__)
 
@@ -394,7 +397,49 @@ class HotkeyService:
             logger.error(f"Error in UAC decline: {str(e)}")
             return {"status": "error", "action": "hotkey", "shortcut": "alt+n", "message": str(e)}
     
+    def _programs(self, shortcut):
+        """The program a shortcut would go to, for the user's rules. Windows' own prompt has a rule of its own (send)."""
+        from ..service import _program_in_front
+        if not self.agent_screen and shortcut.lower().replace(" ", "") in ("alt+y", "alt+n") and self._uac_prompt():
+            return []
+        return _program_in_front(self)
+
+    @staticmethod
+    def _uac_prompt():
+        """Whether Windows' administrator prompt is up: on its own dark desktop, or as a window on the user's."""
+        front = ctypes.windll.user32.GetForegroundWindow()
+        return prompt_up() or exe_of(front).lower().endswith("\\consent.exe")
+
     def send(self, shortcut: str) -> dict:
+        """_send, by the user's rules. A yes to Windows' administrator prompt is theirs unless they allow it: it is
+        waited for a while. A no the agent may always say."""
+        shortcut = str(shortcut or "")
+        normalized = shortcut.lower().replace(" ", "")
+        if not self.agent_screen and normalized in ("alt+y", "alt+n") and self._uac_prompt():
+            began = time.perf_counter()
+            try:
+                not_stopped()
+                if normalized == "alt+y" and not uac_allowed():
+                    if leave_prompt_to_user(up=self._uac_prompt):
+                        result = {"status": "success", "action": "hotkey", "shortcut": shortcut, "message":
+                                  "Not pressed: the user has answered Windows' administrator prompt themselves, yes or no. "
+                                  "Look at the screen to see which."}
+                    else:
+                        raise Refused("uac", "Not pressed: the user answers Windows' administrator prompt themselves, and has not "
+                                             "yet. Tell them it waits, then look again.")
+                else:
+                    result = self._send(shortcut)
+            except Refused as e:
+                result = {**e.result("hotkey"), "shortcut": shortcut}
+            note_action("hotkey", [], result, began, ())
+            return result
+        return self._send_guarded(shortcut)
+
+    @guarded("hotkey", _programs, what="Press keys")
+    def _send_guarded(self, shortcut):
+        return self._send(shortcut)
+
+    def _send(self, shortcut: str) -> dict:
         """
         Send a keyboard shortcut.
         
