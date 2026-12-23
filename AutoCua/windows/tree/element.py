@@ -4087,6 +4087,12 @@ class AgentScreenScanner(UIElementScanner):
                     time.sleep(0.3)
             except Exception:
                 pass                # the scan is made all the same
+            # Illustrator's artwork is in the picture only when the processor draws it.
+            from ..controller import service as desk
+            try:
+                desk._on_second_desktop(desk._agent_screen_show_artwork)
+            except Exception as e:
+                desk.logger.warning("Agent screen: Illustrator's artwork may be missing from the picture: %r", e)
         found = _scan_agent_screen(self._seen, self, parked)
         x0, y0 = self.agent_screen.screen["x0"], self.agent_screen.screen["y0"]
         self.top_layer_tree, self.second_layer_tree, self.taskbar_tree = [], [], []

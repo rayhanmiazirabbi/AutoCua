@@ -63,3 +63,62 @@ def test_a_shortcut_that_changed_nothing_says_so(monkeypatch, after, said):
     result = tool.send("ctrl+0")
     assert result["status"] == "success" and result.get("verification") == said
     assert ("nothing changed" in result.get("message", "")) == (said is not None)
+
+
+@pytest.mark.parametrize("window, title, name", [
+    ("illustrator", "a.ai @ 50 % (RGB/Preview) ", "a.ai"),
+    ("illustrator", "a (2).ai* @ 93.51 % (CMYK/GPU Preview)", "a (2).ai"),
+    ("illustrator", "a.ai @ 50 % (RGB/Outline)", "a.ai"),
+    ("illustrator", "a.ai @ 50 % (RGB/CPU Preview) ", None),
+    ("illustrator", "CPU.ai* @ 50 % (RGB/Preview)", "CPU.ai"),
+    ("illustrator", "Adobe Illustrator 2021", None),
+    ("Photoshop", "a.psd @ 50% (Layer 1, RGB/8)", None),
+])
+def test_a_document_the_graphics_card_draws_is_known_by_its_title(monkeypatch, window, title, name):
+    monkeypatch.setattr(desk, "_agent_screen_class", lambda hwnd: window)
+    monkeypatch.setattr(desk, "_agent_screen_text", lambda read, hwnd: title)
+    assert desk._agent_screen_gpu_document(TOP) == name
+
+
+@pytest.fixture
+def illustrator(app, monkeypatch):
+    """Illustrator with a document the graphics card draws; ctrl+e changes it unless `works` is False."""
+    app.update(name="a.ai", works=True, enabled=True, shown=[TOP], pressed=[], kind="OWL.Dock")
+    monkeypatch.setattr(desk._user32, "IsWindowEnabled", staticmethod(lambda hwnd: app["enabled"]), raising=False)
+    monkeypatch.setattr(desk, "_agent_screen_gpu_document", lambda top: app["name"])
+    monkeypatch.setattr(desk, "_agent_screen_windows", lambda: app["shown"])
+    monkeypatch.setattr(desk, "_agent_screen_in_menu", lambda thread: False)
+    monkeypatch.setattr(desk, "_agent_screen_class", lambda hwnd: app["kind"])
+    monkeypatch.setattr(desk, "_agent_screen_wait", lambda seconds, met: met())
+    monkeypatch.setattr(desk, "_agent_screen_read_out", lambda *_: True)
+    monkeypatch.setattr(desk, "_agent_screen_stays", set())
+
+    def press(keys):
+        app["pressed"].append((app["focus"], keys[-1]))
+        if app["works"]:
+            app["name"] = None
+
+    monkeypatch.setattr(hotkey, "_press_on_agent_screen", press)
+    return app
+
+
+def test_artwork_is_shown_once_and_the_keyboard_goes_back(illustrator):
+    illustrator["focus"] = PANEL
+    assert desk._agent_screen_show_artwork() is True
+    assert illustrator["pressed"] == [(CANVAS, "ctrl+e")] and illustrator["focus"] == PANEL
+    assert desk._agent_screen_show_artwork() is False and len(illustrator["pressed"]) == 1
+
+
+def test_a_document_that_does_not_change_is_not_pressed_again(illustrator):
+    illustrator["works"] = False
+    assert desk._agent_screen_show_artwork() is False and desk._agent_screen_show_artwork() is False
+    assert len(illustrator["pressed"]) == 1
+    illustrator.update(name="b.ai", works=True)
+    assert desk._agent_screen_show_artwork() is True
+
+
+@pytest.mark.parametrize("state", [{"enabled": False}, {"shown": [PANEL, TOP]}, {"focus": PANEL, "kind": "Edit"},
+                                   {"canvas": None}, {"name": None}])
+def test_nothing_is_pressed_under_a_dialog_a_menu_or_a_text_box(illustrator, state):
+    illustrator.update(state)
+    assert desk._agent_screen_show_artwork() is False and illustrator["pressed"] == []

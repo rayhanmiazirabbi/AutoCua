@@ -3,6 +3,7 @@ import ctypes
 import logging
 import os
 import random
+import re
 import subprocess
 import sys
 import threading
@@ -562,6 +563,70 @@ def _agent_screen_shortcut_target():
     _user32.SetFocus(canvas)
     _user32.AttachThreadInput(me, theirs, False)
     return _agent_screen_key_target()
+
+
+_GPU_DRAWN = re.compile(r"^(.*?)\*? @ .*\([^()/]*/(?![^()]*CPU)[^()]*\)\s*$")
+_agent_screen_stays = set()          # (window, document) that ctrl+e did not change: not pressed there again
+
+
+def _agent_screen_gpu_document(top):
+    """The name of the document Illustrator draws with the graphics card, by its window's title. None for one it
+    draws with the processor, and for any other app. Illustrator 2021 writes "a.ai @ 50 % (RGB/Preview)" for the
+    graphics card and "(RGB/CPU Preview)" for the processor (measured)."""
+    if _agent_screen_class(top).lower() != "illustrator":
+        return None
+    found = _GPU_DRAWN.match(_agent_screen_text(_user32.GetWindowTextW, top))
+    return found.group(1) if found else None
+
+
+def _agent_screen_show_artwork():
+    """Have Illustrator draw the document in front with the processor (its View > Preview on CPU, ctrl+e), so its
+    artwork is in the pictures. Every document opens drawn by the graphics card, and on a desktop nobody sees that
+    canvas stays white, or keeps an old picture, whatever is in it; a forced repaint did not help (measured,
+    Illustrator 2021). It holds for that document while it is open: no setting of the user's is changed.
+    Runs on the second desktop, before the agent's scan. Left for a later scan while a dialog or a menu is open,
+    or the cursor is in a panel's text box. Gives whether it switched."""
+    try:
+        top, focus = _agent_screen_key_target()
+    except _NotDone:
+        return False
+    name = _agent_screen_gpu_document(top)
+    if name is None or (top, name) in _agent_screen_stays or not _user32.IsWindowEnabled(top):
+        return False
+    theirs = _agent_screen_thread(top)
+    shown = _agent_screen_windows()
+    if any(_agent_screen_thread(hwnd) == theirs for hwnd in shown[:shown.index(top)]) or _agent_screen_in_menu(theirs):
+        return False
+    if _agent_screen_class(focus) == "Edit" and _user32.IsWindowVisible(focus):
+        return False
+    canvas = _agent_screen_canvas(top)
+    if not canvas:
+        return False
+
+    def keyboard_to(hwnd):
+        me = _kernel32.GetCurrentThreadId()
+        if not _user32.AttachThreadInput(me, theirs, True):
+            return False
+        _user32.SetFocus(hwnd)
+        _user32.AttachThreadInput(me, theirs, False)
+        return True
+
+    if focus != canvas and not keyboard_to(canvas):
+        return False
+    from .hotkey.service import _keys_on_agent_screen, _press_on_agent_screen
+    try:
+        _press_on_agent_screen(_keys_on_agent_screen("ctrl+e"))
+        switched = _agent_screen_wait(2.0, lambda: _agent_screen_gpu_document(top) is None)
+        if switched:
+            _agent_screen_read_out(canvas, 0.05, 3)     # it has drawn the canvas
+        else:
+            _agent_screen_stays.add((top, name))
+            logger.warning("Agent screen: Illustrator did not change '%s' to its CPU preview: its canvas may be blank",
+                           name)
+    finally:
+        if focus != canvas and _agent_screen_thread(focus) == theirs:
+            keyboard_to(focus)
+    return bool(switched)
 
 
 def _agent_screen_read_out(hwnd, gap, turns):
