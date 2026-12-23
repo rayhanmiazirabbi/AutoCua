@@ -47,6 +47,8 @@ def safe_arguments(arguments):
             continue
         if name in ("command", "args"):
             kept[name] = without_secrets(" ".join(map(str, value)) if isinstance(value, list) else value)[:500]
+        elif name in ("path", "paths", "to"):       # which files were changed
+            kept[name] = without_secrets(", ".join(map(str, value)) if isinstance(value, list) else value)[:500]
         elif name == "url":
             try:
                 kept[name] = urlsplit(str(value)).hostname or "?"       # the rest of an address can hold a key

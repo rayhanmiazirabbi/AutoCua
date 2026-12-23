@@ -1963,6 +1963,12 @@ pub mod windows {
     pub mod engine {
         pub mod capture;
     }
+    /// The index of the drives' files (autocua_mcp/files.py calls it). Windows
+    /// only.
+    #[cfg(windows)]
+    pub mod files {
+        pub mod index;
+    }
     /// Every tool the computer-use agent can call on Windows, and its
     /// LLMManager.
     pub mod tool_registry {
@@ -2006,6 +2012,10 @@ pub mod windows {
             m.add("engine", &engine)?;
             modules.set_item(format!("{NATIVE}.engine"), &engine)?;
             modules.set_item(format!("{NATIVE}.engine.capture"), &capture)?;
+            let index = PyModule::new(py, &format!("{NATIVE}.files"))?;
+            files::index::register(&index)?;
+            m.add("files", &index)?;
+            modules.set_item(format!("{NATIVE}.files"), &index)?;
         }
         Ok(())
     }

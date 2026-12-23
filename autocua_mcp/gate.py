@@ -84,7 +84,7 @@ async def _gate(ctx, call_next):
     finally:
         # A refusal further in, by the program: the controller noted it.
         status = "refused" if row.get("status") == "refused" else status
-        for name in ("text", "task", "query", "expect_text", "api_key"):    # what it says may have it in it
+        for name in ("text", "task", "query", "expect_text", "api_key", "pattern", "content"):    # what it says may have it in it
             given = arguments.get(name)
             if error and isinstance(given, str) and len(given) > 2:
                 error = error.replace(given, "...")

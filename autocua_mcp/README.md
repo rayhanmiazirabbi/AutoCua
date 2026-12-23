@@ -11,6 +11,7 @@ folder this one is in. The `AutoCua` package must be installed with its compiled
 | `gate.py` | what every tool call passes: stop, rules, action log. Tools `safety_status`, `action_log` |
 | `desktop.py`, `agent_screen.py`, `browser.py`, `shell_web.py`, `android.py`, `runs.py`, `status.py` | the tools |
 | `windows.py`, `elements.py` | windows and tray icons; find, read, wait for and use elements in the background |
+| `files.py` | find, read, write, edit, copy, move and delete files |
 | `agent_worker.py` | one agent's run, in a process of its own |
 | `server.py` | HTTP routes, token check, start |
 
@@ -30,6 +31,22 @@ folder this one is in. The `AutoCua` package must be installed with its compiled
   `unverified`. Shortcuts cannot be sent in the background.
 - An icon by the clock belongs to Windows' taskbar, so a rule for its program does not stop a click on the icon.
 
+## Files (Windows)
+
+| Tool | Does |
+|---|---|
+| `file_search` | find files and folders by name, ending, size and date on all fixed NTFS drives at once |
+| `file_grep` | find lines of text in a folder's files |
+| `file_read` | read one text file or many, a part, or the end of a log of any size |
+| `file_write`, `file_edit` | write a file; change parts of one, all or none, with its encoding and line ends kept |
+| `file_manage` | copy, move, rename, delete (only to the Recycle Bin) and make folders |
+| `file_index` | how far the index is; build it again |
+
+- The index is in memory and in `AutoCua_data/file_index`: names, sizes and dates, never contents. Drives' change journals keep
+  it right, without administrator rights. The first time, each drive is read whole: seconds on an SSD, minutes on a hard disk.
+- Other drives (network, USB, exFAT) are not indexed: a search with such a `path` walks that folder.
+- The index starts with the HTTP server. `AUTOCUA_FILE_INDEX=0` turns it off; each search with a `path` then walks.
+
 ## Rules, stop and log (Windows)
 
 They are in `AutoCua_data/safety`. The code is `AutoCua/windows/safety`.
@@ -45,7 +62,7 @@ count at once.
 {
   "default": "allow",
   "apps": {"KeePass.exe": "block", "C:\\Program Files\\Bank\\bank.exe": "ask"},
-  "tools": {"shell": "ask", "adb": "allow", "browser": "allow", "agent_run": "allow"},
+  "tools": {"shell": "ask", "adb": "allow", "browser": "allow", "agent_run": "allow", "files": "allow"},
   "uac": "block"
 }
 ```
@@ -53,6 +70,7 @@ count at once.
 - `ask` shows a question on your screen for 45 seconds. No answer means no. It takes only a click of a real mouse, so it cannot
   be answered through remote control programs.
 - To let agents use only some programs, set `default` to `block` and name those with `allow`.
+- `files` is about writing, moving and deleting with the `file_*` tools. Reading and searching are always allowed.
 - With a mistake in the file, everything is blocked until it is mended.
 
 **`actions.db`** (SQLite) has a row for each call, for 30 days. Typed text and tasks are not in it, only their length. Commands

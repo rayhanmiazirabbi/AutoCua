@@ -554,6 +554,7 @@ mcp = MCPServer(
         "`agent_screen_scan` first to populate the element index map, and pass its `scan_id` with each element_id. "
         "Pass `app` with desktop typewrite/hotkey so the keys reach that window. Prefer `agent_screen_*` tools "
         "for isolated desktop automation that does not steal the user's cursor. For autonomous multi-step "
-        "agent runs, use `agent_run_start` and poll `agent_run_status`."
+        "agent runs, use `agent_run_start` and poll `agent_run_status`. For files use the `file_*` tools, not the shell: "
+        "`file_search` finds names on all drives at once, `file_grep` finds text."
     ),
 )

@@ -14,7 +14,7 @@ from starlette.requests import Request
 from mcp.server.transport_security import TransportSecuritySettings
 
 from . import __version__ as MCP_WRAPPER_VERSION
-from . import agent_screen, android, browser, desktop, elements, resources, runs, shell_web, status, windows  # noqa: F401  their tools
+from . import agent_screen, android, browser, desktop, elements, files, resources, runs, shell_web, status, windows  # noqa: F401  their tools
 from . import gate
 from .core import logger, mcp
 
@@ -134,6 +134,7 @@ def main() -> None:
         mcp.run(transport="stdio")
         return
 
+    files.start()
     allow_unauth = args.allow_unauth or os.environ.get("AUTOCUA_MCP_ALLOW_UNAUTH") == "1"
     app = create_http_app(host=args.host, allow_unauth=allow_unauth, stateless=not args.stateful)
     logger.info(
