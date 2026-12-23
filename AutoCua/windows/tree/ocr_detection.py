@@ -7,7 +7,8 @@ Filtering/merging happens in the caller (element.py).
 
 import asyncio
 import math
-from PIL import ImageGrab
+
+from ..engine.capture import grab
 
 from winrt.windows.media.ocr import OcrEngine
 from winrt.windows.globalization import Language
@@ -100,7 +101,7 @@ class OCRScanner:
     def scan(self):
         """Capture full screen and run OCR. Stores results in self.lines."""
         try:
-            screenshot = ImageGrab.grab()
+            screenshot = grab()
         except OSError:
             self.lines = []
             return

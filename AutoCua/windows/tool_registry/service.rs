@@ -578,6 +578,27 @@ fn main_tools<'py>(
                 "    4. Never combine `done` with any other action/tool in the same step.\n",
                 "    5. While scan is off there is no image: base the final verification on the latest tool results.",
             ))))?,
+        tool("then_click", &|| Ok(display(py, &[("name", display(py, &[("type", intern!(py, "string").as_any())])?.as_any())])?), Desc::Constant(constant!(py, concat!(
+                "Go on across a screen change in the SAME turn: left click the element with this `name` on the screen as it will be after the calls before it. The harness checks that those calls worked, scans again, and clicks only when exactly one element has that name. Otherwise nothing is clicked, the rest of the turn is skipped, and you see the screen.\n",
+                "    1. Use it when a call before it opens, closes or changes a window, menu or page, and you know the exact name of the next target: you saw it in an earlier <element_tree>, <user_request> names it, or the app always calls it so.\n",
+                "    2. `name`: the whole name as the <element_tree> gives it. Never a guess, never an [id].\n",
+                "    3. After a then_ call the [id]s you see are out of date: go on with then_click, then_input, typewrite, hotkey or `finish` only.\n",
+                "    4. End the turn instead where what appears decides what to do next, and before what cannot be undone (send, pay, delete): that is refused unless the button is on the screen now.\n",
+                "    5. Example, a dialog is open over the main window: left_click {\"id\": 5, \"clicks\": 1} on its Close button, then_click {\"name\": \"Export\"} back in the main window.",
+            ))))?,
+        tool("then_input", &|| Ok(display(py, &[("name", display(py, &[("type", intern!(py, "string").as_any())])?.as_any()), ("text", display(py, &[("type", intern!(py, "string").as_any())])?.as_any())])?), Desc::Constant(constant!(py, concat!(
+                "As then_click, but it puts `text` into the field with this `name`, in place of what is in it.\n",
+                "    1. Example, after a left_click on New contact: then_input {\"name\": \"First name\", \"text\": \"Ada\"}, then_input {\"name\": \"Last name\", \"text\": \"Lovelace\"}",
+            ))))?,
+        tool("finish", &|| Ok(display(py, &[("expect_text", display(py, &[("type", intern!(py, "string").as_any())])?.as_any()), ("value", display(py, &[("type", intern!(py, "string").as_any())])?.as_any())])?), Desc::Constant(constant!(py, concat!(
+                "End the task in the SAME turn as its last actions, without another step. The harness does the final verification for you: it ends the run only when every action of this turn was seen to work and the last one brought `expect_text` onto the window. Otherwise the run goes on and you see the screen again, so a wrong guess costs nothing.\n",
+                "    1. Use it, in place of a later `done`, when this turn's actions complete everything <user_request> asks for and you know a text the last action will bring (a status, a message, a title). The rules for `done` do not apply to it: it comes after the notes call and the actions, as the very last call.\n",
+                "    2. `expect_text`: a short, exact part of that text. It must not be on the screen yet, and must mean success, not only that something happened.\n",
+                "    3. `value`: the end-to-end summary in Markdown, as for `done`, true if the actions work.\n",
+                "    4. Not when you must read or judge a result first, when an earlier part of the task is unverified, or when a sub-agent runs: then `done` in a later step.\n",
+                "    5. A task that ends this way needs no todo_list or update_todo.\n",
+                "    6. Example, last call of the turn that presses Send: finish {\"expect_text\": \"Message sent\", \"value\": \"Sent the report to abc@gmail.com.\"}",
+            ))))?,
     ])?;
     live_tools.call1((notes.add(actions)?,))
 }
@@ -762,7 +783,7 @@ fn build<'py>(m: &Bound<'py, PyModule>) -> PyResult<()> {
     // The tools that act on the screen. While the main driver's scan is off
     // (the `scan` tool) they are taken out of the tool list sent to the model and
     // out of the names it may call, and they come back with scan on.
-    let screen_tools = PyTuple::new(py, [intern!(py, "left_click"), intern!(py, "right_click"), intern!(py, "input"), intern!(py, "typewrite"), intern!(py, "scroll"), intern!(py, "hotkey"), intern!(py, "screenshot"), intern!(py, "switch_app")])?;
+    let screen_tools = PyTuple::new(py, [intern!(py, "left_click"), intern!(py, "right_click"), intern!(py, "input"), intern!(py, "typewrite"), intern!(py, "scroll"), intern!(py, "hotkey"), intern!(py, "screenshot"), intern!(py, "switch_app"), intern!(py, "then_click"), intern!(py, "then_input")])?;
     store(m, "SCREEN_TOOLS", screen_tools.as_any())?;
 
     // The tools of an Agent screen run alone: in a run on your own screen the
@@ -810,6 +831,9 @@ fn build<'py>(m: &Bound<'py, PyModule>) -> PyResult<()> {
         ("update_todo", display(py, &[("value", &empty)])?.as_any()),
         ("scratchpad", display(py, &[("value", &empty)])?.as_any()),
         ("done", display(py, &[("value", &empty)])?.as_any()),
+        ("then_click", display(py, &[("name", &empty)])?.as_any()),
+        ("then_input", display(py, &[("name", &empty), ("text", &empty)])?.as_any()),
+        ("finish", display(py, &[("expect_text", &empty), ("value", &empty)])?.as_any()),
     ])?;
     store(m, "MAIN_ACTION_DEFAULTS", &defaults)?;
 

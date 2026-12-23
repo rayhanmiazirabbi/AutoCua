@@ -1,0 +1,241 @@
+{
+  "machine": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.3",
+    "cpus": 16,
+    "monitors": [
+      {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "dpi": 96,
+        "primary": true
+      },
+      {
+        "left": 1920,
+        "top": 121,
+        "width": 1920,
+        "height": 1080,
+        "dpi": 96,
+        "primary": false
+      }
+    ]
+  },
+  "latency": {
+    "capture/native_gdi_primary": {
+      "cold_ms": 30.335,
+      "warm_samples": 100,
+      "p50_ms": 33.133,
+      "p95_ms": 36.463,
+      "p99_ms": 38.167
+    },
+    "capture/python_imagegrab_primary": {
+      "cold_ms": 36.214,
+      "warm_samples": 100,
+      "p50_ms": 33.376,
+      "p95_ms": 46.665,
+      "p99_ms": 51.882
+    },
+    "capture/engine_all_monitors": {
+      "cold_ms": 75.671,
+      "warm_samples": 20,
+      "p50_ms": 68.105,
+      "p95_ms": 81.747,
+      "p99_ms": 82.312
+    },
+    "encode/jpeg_q85": {
+      "cold_ms": 23.362,
+      "warm_samples": 20,
+      "p50_ms": 4.837,
+      "p95_ms": 5.255,
+      "p99_ms": 5.257
+    },
+    "encode/png": {
+      "cold_ms": 38.486,
+      "warm_samples": 20,
+      "p50_ms": 33.433,
+      "p95_ms": 34.902,
+      "p99_ms": 35.185
+    },
+    "input/mouse_move_zero": {
+      "cold_ms": 0.299,
+      "warm_samples": 100,
+      "p50_ms": 0.027,
+      "p95_ms": 0.062,
+      "p99_ms": 0.092
+    },
+    "input/key_unassigned": {
+      "cold_ms": 1.363,
+      "warm_samples": 100,
+      "p50_ms": 1.28,
+      "p95_ms": 1.782,
+      "p99_ms": 2.025
+    },
+    "scan/accessibility": {
+      "cold_ms": 1520.915,
+      "warm_samples": 20,
+      "p50_ms": 1441.728,
+      "p95_ms": 6072.858,
+      "p99_ms": 6115.816
+    },
+    "scan/ocr": {
+      "cold_ms": 200.019,
+      "warm_samples": 20,
+      "p50_ms": 168.459,
+      "p95_ms": 196.659,
+      "p99_ms": 206.392
+    },
+    "python/desktop_screenshot_equivalent": {
+      "cold_ms": 53.802,
+      "warm_samples": 40,
+      "p50_ms": 48.779,
+      "p95_ms": 54.494,
+      "p99_ms": 59.726
+    },
+    "mcp/list_tools": {
+      "cold_ms": 3.094,
+      "warm_samples": 100,
+      "p50_ms": 2.198,
+      "p95_ms": 2.763,
+      "p99_ms": 3.746
+    },
+    "mcp/desktop_screenshot": {
+      "cold_ms": 54.105,
+      "warm_samples": 40,
+      "p50_ms": 45.501,
+      "p95_ms": 53.081,
+      "p99_ms": 54.811
+    },
+    "agent_screen/capture_native": {
+      "cold_ms": 57.784,
+      "warm_samples": 100,
+      "p50_ms": 18.681,
+      "p95_ms": 35.309,
+      "p99_ms": 37.555
+    },
+    "agent_screen/shot_without_window_check": {
+      "cold_ms": 38.319,
+      "warm_samples": 200,
+      "p50_ms": 50.59,
+      "p95_ms": 121.754,
+      "p99_ms": 160.029
+    },
+    "agent_screen/shot_with_window_check": {
+      "cold_ms": 37.278,
+      "warm_samples": 200,
+      "p50_ms": 50.272,
+      "p95_ms": 120.902,
+      "p99_ms": 323.941
+    },
+    "agent_screen/keep_in_picture": {
+      "cold_ms": 2.418,
+      "warm_samples": 100,
+      "p50_ms": 1.291,
+      "p95_ms": 5.005,
+      "p99_ms": 7.007
+    },
+    "agent_screen/click_to_visible": {
+      "cold_ms": 93.671,
+      "warm_samples": 20,
+      "p50_ms": 73.676,
+      "p95_ms": 122.421,
+      "p99_ms": 126.583
+    }
+  },
+  "usage": {
+    "capture/native_gdi_primary": {
+      "cpu_percent_of_one_core": 30.7,
+      "rss_mb": 45.7
+    },
+    "capture/python_imagegrab_primary": {
+      "cpu_percent_of_one_core": 38.8,
+      "rss_mb": 45.9
+    },
+    "capture/engine_all_monitors": {
+      "cpu_percent_of_one_core": 55.6,
+      "rss_mb": 33.7
+    },
+    "encode/jpeg_q85": {
+      "cpu_percent_of_one_core": 90.9,
+      "rss_mb": 43.7
+    },
+    "encode/png": {
+      "cpu_percent_of_one_core": 97.6,
+      "rss_mb": 43.2
+    },
+    "input/mouse_move_zero": {
+      "cpu_percent_of_one_core": 376.0,
+      "rss_mb": 43.2
+    },
+    "input/key_unassigned": {
+      "cpu_percent_of_one_core": 23.2,
+      "rss_mb": 43.2
+    },
+    "scan/accessibility": {
+      "cpu_percent_of_one_core": 28.3,
+      "rss_mb": 110.6
+    },
+    "scan/ocr": {
+      "cpu_percent_of_one_core": 89.0,
+      "rss_mb": 111.6
+    },
+    "python/desktop_screenshot_equivalent": {
+      "cpu_percent_of_one_core": 49.5,
+      "rss_mb": 103.9
+    },
+    "agent_screen/capture_native": {
+      "cpu_percent_of_one_core": 43.3,
+      "rss_mb": 53.4
+    },
+    "agent_screen/capture_python": {
+      "cpu_percent_of_one_core": 47.7,
+      "rss_mb": 144.7
+    },
+    "agent_screen/keep_in_picture": {
+      "cpu_percent_of_one_core": 110.1,
+      "rss_mb": 54.3
+    },
+    "agent_screen/shot_without_window_check": {
+      "cpu_percent_of_one_core": 41.1,
+      "rss_mb": 53.7
+    },
+    "agent_screen/shot_with_window_check": {
+      "cpu_percent_of_one_core": 32.8,
+      "rss_mb": 54.2
+    },
+    "agent_screen/click_to_visible": {
+      "cpu_percent_of_one_core": 56.0,
+      "rss_mb": 54.4
+    }
+  },
+  "perception": {
+    "5": {
+      "achieved_fps": 5.1,
+      "changed_frames": 41,
+      "cpu_percent_of_one_core": 10.9,
+      "rss_mb": 147.2
+    },
+    "10": {
+      "achieved_fps": 10.1,
+      "changed_frames": 81,
+      "cpu_percent_of_one_core": 21.5,
+      "rss_mb": 147.3
+    },
+    "15": {
+      "achieved_fps": 13.2,
+      "changed_frames": 107,
+      "cpu_percent_of_one_core": 46.1,
+      "rss_mb": 147.3
+    },
+    "30": {
+      "achieved_fps": 14.4,
+      "changed_frames": 116,
+      "cpu_percent_of_one_core": 55.9,
+      "rss_mb": 147.3
+    }
+  },
+  "notes": [
+    "primary monitor 1920x1080 at 96 dpi"
+  ]
+}

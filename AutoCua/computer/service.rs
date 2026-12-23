@@ -100,6 +100,17 @@ const CLAUDE_BATCH_REMINDER: &str = "\n\n<critical>This turn must carry the `age
 \"Doing\" in this one response. `agent_memory` alone is not a step: it has no result, \
 so never end the turn after it.</critical>";
 
+/// Appended to the live user message while `finish` can be used (Windows, on
+/// the user's own screen, the scan on). In the live message for the reason
+/// given above: with the rule in the system prompt alone, a model used
+/// `finish` in 1 of 6 runs that called for it (2026-12-23, Gemini 3.8 Flash).
+const FINISH_REMINDER: &str = "\n\n<critical>Before you answer, ask: do this turn's actions complete the whole <user_request>, and do I know a text \
+the last one will bring? If both, the last call of this turn is `finish`. If not, leave it out.</critical>";
+
+/// The same for the then_ calls, which act on the screen after a change.
+const THEN_REMINDER: &str = "\n\n<critical>A screen change does not end the turn when you know the exact name of the next target: go on with \
+then_click or then_input. Stop where what appears decides what to do next.</critical>";
+
 /// The rule line a snapshot file draws under its header and its system prompt.
 const RULE: &str = "============================================================";
 
@@ -802,6 +813,10 @@ fn init<'py>(me: &Obj<'py>, args: &Args<'py>) -> PyResult<()> {
     kwargs.set_item("synthetic_entry", g(py, "compression_entry")?)?;
     let compression = compression_cls.call((manager, manager_cls, token_callback, stop_event), Some(&kwargs))?;
     me.setattr("_compression", compression)?;
+    // Optional speed switches (computer/speedups.py, bound on Windows only)
+    if let Some(speedups) = module(py)?.getattr_opt("speedups")? {
+        speedups.call_method1("attach", (me,))?;
+    }
     Ok(())
 }
 
@@ -2242,6 +2257,24 @@ fn step<'py>(me: &Obj<'py>, task: &Obj<'py>, run: &mut Run<'py>) -> PyResult<Flo
         user_message = user_message.add("\n\n<critical>Scan is off: no screenshot or element tree, and the screen tools are hidden. Judge this step on its tool results. Call scan on to see the screen and get them back.</critical>")?;
     }
 
+    // The run can end in the turn of its last actions (see FINISH_REMINDER).
+    // Not when `finish` is not among this step's tools.
+    if scan_on.is_truthy()? && image_sent {
+        // A controller that scans between two calls of a turn does it with
+        // the loop's own scanner.
+        let controller = me.getattr("controller")?;
+        if controller.getattr_opt("scanner")?.is_some() {
+            controller.setattr("scanner", me.getattr("scanner")?)?;
+        }
+        let off = controller.getattr_opt("hidden_tools")?;
+        for (name, reminder) in [("then_click", THEN_REMINDER), ("finish", FINISH_REMINDER)] {
+            let listed = me.getattr("_allowed_tools")?.contains(name)?;
+            if listed && !off.as_ref().map_or(Ok(false), |off| off.contains(name))? {
+                user_message = user_message.add(reminder)?;
+            }
+        }
+    }
+
     // Claude: the notes call and the action calls belong in ONE response
     // (see CLAUDE_BATCH_REMINDER). Last in the live message.
     if me.getattr("_claude")?.is_truthy()? {
@@ -2422,6 +2455,11 @@ fn ask<'py>(me: &Obj<'py>, run: &mut Run<'py>, step: &Step<'py>) -> PyResult<Flo
     }
     if request_screen(me)? != "agent_screen" {
         hidden.call_method1("update", (g(py, "AGENT_SCREEN_TOOLS")?,))?;
+    }
+    // Tools the controller cannot serve now (Windows: `finish`, where no
+    // action is watched to its outcome).
+    if let Some(off) = me.getattr("controller")?.getattr_opt("hidden_tools")? {
+        hidden.call_method1("update", (off,))?;
     }
     me.getattr("llm_manager")?.call_method1("_show_tools", (hidden.is_empty(), &hidden))?;
     let raw_response = me
@@ -2952,6 +2990,15 @@ fn act<'py>(
                 }
             }
         }
+        // Windows on the user's screen: the controller watched what each action did
+        // (windows/engine/observe.py) and says how long to wait still, as a
+        // rule nothing. None there, or a controller that does not say, leaves
+        // the wait above.
+        if let Some(left) = me.getattr("controller")?.getattr_opt("next_scan_wait")? {
+            if !left.is_none() {
+                wait_time = left;
+            }
+        }
         // Scan off: no scan follows, so nothing to settle for (an explicit
         // wait already paused in the controller).
         if !me.getattr("controller")?.getattr("scan_on")?.is_truthy()? {
@@ -3066,7 +3113,7 @@ impl AgentService {
             stop_event: or_none(stop_event),
             external_terminal: external_terminal.or(|| boolean(py, false)),
             prior_history: or_none(prior_history),
-            speed: speed.or(|| txt(py, "quality")),
+            speed: speed.or(|| txt(py, "fast")),
             daisy_chain: daisy_chain.or(|| boolean(py, false)),
             control: control.or(|| txt(py, "full")),
         };

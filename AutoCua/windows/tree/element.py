@@ -15,11 +15,14 @@ from pywinauto.controls.uiawrapper import UIAWrapper
 from pywinauto import uia_element_info
 import comtypes.client
 from .ocr_detection import OCRScanner
+from .incremental import KeptTree, _OWN
+from ..engine.capture import grab
 import time
 from win32api import RGB
 import win32gui
 import win32con
 import win32api
+import win32process
 from PIL import Image, ImageGrab, ImageDraw, ImageFont
 import numpy as np
 import os
@@ -223,6 +226,29 @@ def _get_scan_cache_request():
         _scan_cache_request = cache
     return _scan_cache_request
 
+_point_cache_request = None
+
+def _get_point_cache_request():
+    """CacheRequest for an element found at a point: its RuntimeId alone."""
+    global _point_cache_request
+    if _point_cache_request is None:
+        cache = _uia.CreateCacheRequest()
+        cache.AddProperty(30000)
+        _point_cache_request = cache
+    return _point_cache_request
+
+_own_cache_request = None
+
+def _get_own_cache_request():
+    """CacheRequest for what one element says of itself, nothing below it."""
+    global _own_cache_request
+    if _own_cache_request is None:
+        cache = _uia.CreateCacheRequest()
+        for prop_id in _OWN:
+            cache.AddProperty(prop_id)
+        _own_cache_request = cache
+    return _own_cache_request
+
 # The agent's own edge glow (AutoCua/utils/agent_glow.py): four click-through
 # layered strips over the screen edges, all of this one window class. They hide
 # nothing and are no app, popup or overlay, so every window scan below skips
@@ -230,9 +256,51 @@ def _get_scan_cache_request():
 # of a screen edge and got walked as a dialog.
 _AGENT_GLOW_CLASS = "LavenderScreenGlow"
 
+def _shown_top_level_windows(class_name=None):
+    """Handles of the visible, uncloaked top-level windows, front to back.
+
+    UI Automation's own list of them (the root element's children, which is also
+    what pywinauto's Desktop().window(...) searches) took 540 ms however it was
+    asked for, against under 1 ms per window asked by handle. FindWindowEx and
+    not EnumWindows: EnumWindows leaves out the shell's windows (Start, Search)."""
+    for _ in range(3):
+        found, seen, hwnd = [], set(), 0
+        try:
+            while True:
+                hwnd = win32gui.FindWindowEx(0, hwnd, class_name, None)
+                if not hwnd or hwnd in seen:
+                    break
+                seen.add(hwnd)
+                if win32gui.IsWindowVisible(hwnd) and not is_window_cloaked(hwnd):
+                    found.append(hwnd)
+            return found
+        except win32gui.error:
+            continue            # the window the search stood on closed: start again
+    return found
+
+
+def _desktop_children():
+    """The desktop's windows as UI Automation lists them. Slow (540 ms): only to confirm a window that
+    _shown_top_level_windows found. That list can hold more: opening Start uncloaks Search too, in front
+    of it, and only this list tells which of the two is on screen."""
+    walker = _uia.ControlViewWalker
+    child = walker.GetFirstChildElement(_uia.GetRootElement())
+    while child:
+        yield child
+        child = walker.GetNextSiblingElement(child)
+
+
+def _taskbar_wrapper():
+    """The primary taskbar as a pywinauto wrapper, by handle."""
+    hwnd = win32gui.FindWindow("Shell_TrayWnd", None)
+    if not hwnd:
+        raise RuntimeError("no taskbar")
+    return UIAWrapper(uia_element_info.UIAElementInfo(hwnd))
+
+
 # ========== LAYER DETECTION FUNCTIONS ==========
 def detect_windows_overlay():
-    """Check root UIA children for Windows overlays (Start, Search, Notifications, etc.)"""
+    """Check the top-level windows for Windows overlays (Start, Search, Notifications, etc.)"""
     
     overlay_names = {
         "start": "Start Menu",
@@ -244,29 +312,27 @@ def detect_windows_overlay():
         "windows shell experience host": "Windows Shell",
     }
     
+    def named(element):
+        return overlay_names.get((element.CurrentName or "").lower().strip())
+
+    def is_candidate(hwnd):
+        try:
+            return named(_uia.ElementFromHandle(hwnd)) is not None
+        except Exception:
+            return False
+
+    if not any(map(is_candidate, _shown_top_level_windows("Windows.UI.Core.CoreWindow"))):
+        return None             # the usual case, without the slow list
     try:
-        root = _uia.GetRootElement()
-        walker = _uia.ControlViewWalker
-        child = walker.GetFirstChildElement(root)
-        
-        while child:
+        for child in _desktop_children():
             try:
-                name = child.CurrentName or ""
-                class_name = child.CurrentClassName or ""
-                
-                if class_name == "Windows.UI.Core.CoreWindow":
-                    name_lower = name.lower().strip()
-                    
-                    if name_lower in overlay_names:
-                        return (overlay_names[name_lower], "Windows.UI.Core.CoreWindow", child)
-                
-            except:
-                pass
-            
-            child = walker.GetNextSiblingElement(child)
-    except:
+                if child.CurrentClassName == "Windows.UI.Core.CoreWindow" and named(child):
+                    return (named(child), "Windows.UI.Core.CoreWindow", child)
+            except Exception:
+                continue
+    except Exception:
         pass
-    
+
     return None
 
 
@@ -329,13 +395,13 @@ def detect_popup():
         except:
             return True
         
+        if class_name == _AGENT_GLOW_CLASS:
+            return True             # before its text is asked for: the glow's own thread would have to answer
+
         try:
             window_text = win32gui.GetWindowText(hwnd)
         except:
             window_text = ""
-        
-        if class_name == _AGENT_GLOW_CLASS:
-            return True
 
         if class_name in popup_classes:
             try:
@@ -971,6 +1037,8 @@ class UIElementScanner:
         self.top_layer_info = None  # Metadata about top layer
         self.second_layer_info = None  # Metadata about second layer
         self._is_browser = False  # Cached browser detection result
+        self.picture = None  # The screen as this scan began
+        self.kept = KeptTree(self)  # The last tree, of which a scan reads again what changed
         
         # Build reverse lookup: uia_control_type -> element_type name
         self.uia_type_map = {}
@@ -1076,11 +1144,11 @@ class UIElementScanner:
                     # Start parallel scans only for top layer
                     if is_top_layer:
                         # Start Win32 scan in parallel
-                        self.win32_thread = threading.Thread(target=self._scan_with_win32_parallel, args=(layer_name,))
+                        self.win32_thread = threading.Thread(target=self._scan_with_win32_parallel, args=(hwnd,))
                         self.win32_thread.start()
 
                         # Start raw UIA scan in parallel
-                        self.raw_uia_thread = threading.Thread(target=self._scan_with_raw_uia_parallel, args=(hwnd,))
+                        self.raw_uia_thread = threading.Thread(target=self._scan_with_raw_uia_parallel)
                         self.raw_uia_thread.start()
 
                     scanned = False
@@ -1596,6 +1664,10 @@ class UIElementScanner:
             return "hidden", None, clipped_by
 
     def scan_elements(self):
+        """Scan the active window and taskbar: what changed since the last scan, or everything (incremental.py)"""
+        self.kept.scan()
+
+    def _scan_everything(self):
         """Scan the active window and taskbar for configured element types using layer-based detection"""
         
         # Clear previous scans
@@ -1773,7 +1845,7 @@ class UIElementScanner:
             self.taskbar_thread = None
         if self.taskbar_visible and not self.taskbar_tree:
             try:
-                taskbar = self.desktop.window(class_name="Shell_TrayWnd").wrapper_object()
+                taskbar = _taskbar_wrapper()
                 self._scan_element_recursive(taskbar, self.taskbar_tree, 0, skip_visibility=True)
             except Exception as e:
                 pass
@@ -1783,7 +1855,11 @@ class UIElementScanner:
             self.ocr_thread.join()
             self.ocr_thread = None
             self.ocr_words = self.ocr_scanner.get_lines()
-        
+
+        self._number_and_place()
+
+    def _number_and_place(self):
+        """The last steps of every scan: OCR text into the tree, then the numbers and the boxes to draw."""
         # Filter OCR results against UIA elements, merge survivors into tree
         self._filter_and_merge_ocr()
         
@@ -1833,7 +1909,7 @@ class UIElementScanner:
                     overlaps_leaf = True
                     break
             
-            if not overlaps_leaf:
+            if not overlaps_leaf and self._on_scanned_window(cx, cy):
                 kept_lines.append(line)
         
         # Nest each surviving OCR line into the deepest matching container in the tree
@@ -1886,6 +1962,27 @@ class UIElementScanner:
                 "source": "ocr"
             })
     
+    def _on_scanned_window(self, x, y):
+        """OCR reads the whole screen: is what is at this point part of the scanned app, or the taskbar? Text of a
+        window behind or over the app is not the app's, and a click on it would go elsewhere. Only an app has a
+        window to ask about; the desktop, overlays and popups keep every line."""
+        top = self.top_layer_info or {}
+        app = top.get("hwnd")
+        if top.get("type") != "app" or not app or top.get("class") == "Progman":
+            return True
+        try:
+            at = win32gui.WindowFromPoint((x, y))
+            root = win32gui.GetAncestor(at, win32con.GA_ROOT)
+            if root == app or win32gui.GetAncestor(at, win32con.GA_ROOTOWNER) == app:
+                return True
+            if win32gui.GetClassName(root) in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+                return True
+            # A drop-down of the app's that nothing owns: same program, no title of its own.
+            return (not win32gui.GetWindowText(root)
+                    and win32process.GetWindowThreadProcessId(root)[1] == win32process.GetWindowThreadProcessId(app)[1])
+        except Exception:
+            return True
+
     def _reindex_tree(self, tree_list):
         """Walk tree in document order and assign continuous indices."""
         for item in tree_list:
@@ -1902,8 +1999,12 @@ class UIElementScanner:
                 'type': item.get('type', ''),
                 'value': item.get('value'),
                 'visibility': item.get('visibility', 'full'),
-                'clipped_by': item.get('clipped_by')
+                'clipped_by': item.get('clipped_by'),
+                'active': item.get('active')
             }
+            if item.get('source') == 'ocr':
+                # To see before a click whether the text is still there (engine/target.py)
+                self.elements_mapping[str(self.element_index)]['picture'] = self.picture
             
             if item.get("browser_top_layer") is not None:
                 self._reindex_tree(item["browser_top_layer"])
@@ -2176,13 +2277,13 @@ class UIElementScanner:
             except:
                 desktop_hwnd = None
 
-            # Start Win32 scan in parallel
-            self.win32_thread = threading.Thread(target=self._scan_with_win32_parallel, args=("Program Manager",))
-            self.win32_thread.start()
-
-            # Start raw UIA scan in parallel
             if desktop_hwnd:
-                self.raw_uia_thread = threading.Thread(target=self._scan_with_raw_uia_parallel, args=(desktop_hwnd,))
+                # Start Win32 scan in parallel
+                self.win32_thread = threading.Thread(target=self._scan_with_win32_parallel, args=(desktop_hwnd,))
+                self.win32_thread.start()
+
+                # Start raw UIA scan in parallel
+                self.raw_uia_thread = threading.Thread(target=self._scan_with_raw_uia_parallel)
                 self.raw_uia_thread.start()
 
             scanned = False
@@ -2222,22 +2323,24 @@ class UIElementScanner:
         """Parallel taskbar scan - independent of the app walk. Runs with
         skip_visibility=True (no clip stack, no app_rect reads); indices are
         reassigned by _reindex_tree afterwards, so interleaving with the main
-        scan's counter is harmless. Uses its own Desktop instance so COM
-        objects are created on this thread."""
+        scan's counter is harmless. Its COM objects are created on this thread."""
         if not self.taskbar_visible:
             return  # Off screen - scan_elements never starts it then; guards future callers
         try:
-            taskbar = Desktop(backend="uia").window(class_name="Shell_TrayWnd").wrapper_object()
+            taskbar = _taskbar_wrapper()
             self._scan_element_recursive(taskbar, self.taskbar_tree, 0, skip_visibility=True)
         except Exception:
             pass  # Silent fail - scan_elements falls back to a serial scan
 
-    def _scan_with_win32_parallel(self, window_title):
-        """Parallel Win32 scan - stores results in self.win32_elements for later merge"""
+    def _scan_with_win32_parallel(self, hwnd):
+        """Parallel Win32 scan - stores results in self.win32_elements for later merge.
+        By handle, not title: a title search reads every window's text (220 ms), and one
+        that changed in between, or was never the window's own ("Context Menu"), was
+        waited for."""
         try:
             warnings.filterwarnings("ignore", category=UserWarning, module="pywinauto")
-            app = Application(backend="win32").connect(title=window_title)
-            dialog = app.window(title=window_title)
+            app = Application(backend="win32").connect(handle=hwnd)
+            dialog = app.window(handle=hwnd).wrapper_object()   # resolved once, not on every access
             
             # Scan recursively just like UIA
             self._scan_win32_recursive(dialog, self.win32_elements, 0)
@@ -2410,40 +2513,30 @@ class UIElementScanner:
         except Exception:
             pass
 
-    def _scan_with_raw_uia_parallel(self, hwnd):
+    def _scan_with_raw_uia_parallel(self):
         """Parallel raw UIA COM scan - ONLY for Start Menu LauncherFrameXAMLWindow
         
-        Only runs when LauncherFrameXAMLWindow sibling is detected.
+        Only scans when a LauncherFrameXAMLWindow is among the top-level windows.
         This element contains Start Menu content (Pinned, Recommended, etc.)
-        that pywinauto cannot see because it's a sibling with empty name.
+        that pywinauto cannot see because it's a window of its own with empty name.
         """
         try:
-            # Get UIA element from window handle
-            foreground_element = _uia.ElementFromHandle(hwnd)
-            if not foreground_element:
-                return
-            
-            # Get parent to search for LauncherFrameXAMLWindow sibling
-            walker = _uia.ControlViewWalker
-            parent_element = walker.GetParentElement(foreground_element)
-            
-            if not parent_element:
-                return  # No parent, can't find siblings
-            
-            # Search siblings for LauncherFrameXAMLWindow
-            launcher_frame = None
-            child = walker.GetFirstChildElement(parent_element)
-            
-            while child:
+            def is_launcher(element):
                 try:
-                    auto_id = child.CurrentAutomationId or ""
-                    if auto_id == "LauncherFrameXAMLWindow":
-                        launcher_frame = child
-                        break
-                except:
-                    pass
-                child = walker.GetNextSiblingElement(child)
-            
+                    return element.CurrentAutomationId == "LauncherFrameXAMLWindow"
+                except Exception:
+                    return False
+
+            def is_launcher_window(hwnd):
+                try:
+                    return is_launcher(_uia.ElementFromHandle(hwnd))
+                except Exception:
+                    return False
+
+            launcher_frame = None
+            if any(map(is_launcher_window, _shown_top_level_windows())):
+                launcher_frame = next(filter(is_launcher, _desktop_children()), None)
+
             # If LauncherFrameXAMLWindow not found, skip raw UIA entirely
             if not launcher_frame:
                 return
@@ -2855,6 +2948,18 @@ class UIElementScanner:
         return None
 
     def _scan_cached_recursive(self, element, tree_list, depth, clip_stack):
+        self.kept.visit(element, tree_list, depth, clip_stack)      # comes back to _scan_cached_node
+
+    def _split_browser_popup(self, element_info):
+        """Browser Document: split children into top/second layer when popup detected"""
+        if element_info["type"] == "Document" and self._is_browser and element_info["children"]:
+            if self._detect_browser_popup(element_info["children"]):
+                popup_types = {"ListItem", "MenuItem", "Menu"}
+                element_info["browser_top_layer"] = [c for c in element_info["children"] if c["type"] in popup_types]
+                element_info["browser_second_layer"] = [c for c in element_info["children"] if c["type"] not in popup_types]
+                element_info["children"] = []  # Moved into layers
+
+    def _scan_cached_node(self, element, tree_list, depth, clip_stack):
         """Cached-subtree mirror of _scan_element_recursive: identical
         filtering rules, but every property read is an in-process cached
         access instead of a cross-process COM round trip."""
@@ -3052,13 +3157,7 @@ class UIElementScanner:
                     child_stack = self._cached_child_clip_stack(element, control_type, clip_stack, node_rect)
                     self._scan_cached_children(element, element_info["children"], depth + 1, child_stack, allowed_child_ids)
 
-                    # Browser Document: split children into top/second layer when popup detected
-                    if control_type == "Document" and self._is_browser and element_info["children"]:
-                        if self._detect_browser_popup(element_info["children"]):
-                            popup_types = {"ListItem", "MenuItem", "Menu"}
-                            element_info["browser_top_layer"] = [c for c in element_info["children"] if c["type"] in popup_types]
-                            element_info["browser_second_layer"] = [c for c in element_info["children"] if c["type"] not in popup_types]
-                            element_info["children"] = []  # Moved into layers
+                    self._split_browser_popup(element_info)
 
                 if not should_track_element:
                     child_stack = self._cached_child_clip_stack(element, control_type, clip_stack, node_rect)
@@ -3358,13 +3457,7 @@ class UIElementScanner:
                     for child in element.children():
                         self._scan_element_recursive(child, element_info["children"], depth + 1, skip_visibility, child_stack)
 
-                    # Browser Document: split children into top/second layer when popup detected
-                    if control_type == "Document" and self._is_browser and element_info["children"]:
-                        if self._detect_browser_popup(element_info["children"]):
-                            popup_types = {"ListItem", "MenuItem", "Menu"}
-                            element_info["browser_top_layer"] = [c for c in element_info["children"] if c["type"] in popup_types]
-                            element_info["browser_second_layer"] = [c for c in element_info["children"] if c["type"] not in popup_types]
-                            element_info["children"] = []  # Moved into layers
+                    self._split_browser_popup(element_info)
                 
                 if not should_track_element:
                     child_stack = self._child_clip_stack(element, control_type, clip_stack, node_rect, skip_visibility)
@@ -3741,7 +3834,7 @@ class UIElementScanner:
         """The picture the scan's boxes are drawn on: the whole primary
         screen. Agent screen's scanner (AgentScreenScanner, at the end of this
         file) gives the second desktop's instead."""
-        return ImageGrab.grab()
+        return grab()
 
     def _get_tree_text_recursive(self, tree_list, depth):
         """Helper method to generate tree text recursively"""
@@ -3838,13 +3931,16 @@ def _scan_agent_screen(seen, scanner, parked=None):
     a button cut by a web page's scroll box) has as its box the part that shows, and its visibility says how
     much shows: `scanner`'s own rules, the ones the scan of your screen uses (_clippers_from_stack,
     _compute_visibility). A click goes to the middle of the box: on the full box, it hit the status bar under
-    the row (measured).
+    the row (measured). What lies outside the picture (on the desktop's other monitors) is left out.
 
     With `parked`, a Store app kept off the user's screen (agent_screen/windows/service.py) that the Agent
     screen shows in front: the scan is of that window alone, read on a thread of the user's desktop, where
     it is, and every box is moved to where the Agent screen's picture shows it."""
     from ..controller import service as desk
     api = comtypes.client.GetModule("UIAutomationCore.dll")
+    screen = scanner.agent_screen.screen
+    x0, y0 = screen["x0"], screen["y0"]
+    x1, y1 = x0 + screen["width"], y0 + screen["height"]
 
     def read(uia, cache, windows, shift=None):
         items, places, above = [], set(), []
@@ -3894,7 +3990,10 @@ def _scan_agent_screen(seen, scanner, parked=None):
                     # "An event was unable to invoke any of the subscribers". The scan of your screen leaves such
                     # an element out, and so does this one: the error ended a run in Brave before.
                     continue
-                place = (max(r.left, w.left), max(r.top, w.top), min(r.right, w.right), min(r.bottom, w.bottom))
+                place = (max(r.left, w.left, x0), max(r.top, w.top, y0),
+                         min(r.right, w.right, x1), min(r.bottom, w.bottom, y1))
+                if place[2] <= place[0] or place[3] <= place[1]:
+                    continue
                 whole = Rect(*place)
                 visibility, shown, clipped_by = scanner._compute_visibility(
                     None, whole, scanner._clippers_from_stack(whole, clips))
@@ -3976,10 +4075,18 @@ class AgentScreenScanner(UIElementScanner):
     def scan_elements(self):
         """Read the second desktop: its windows and elements, then its picture."""
         # {"windows": [...], "elements": [...]}, every box [left, top, right, bottom] in screen pixels.
-        from ...agent_screen.windows.service import parked_all, parked_front, parked_left
+        from ...agent_screen.windows.service import _keep_in_picture, parked_all, parked_front, parked_left
         parked = parked_front()     # a Store app kept off the user's screen is in front there: the scan is of it
         self._worked_in[:] = [hwnd for hwnd in self._worked_in if not parked_left(hwnd)]    # one that closed: Windows may keep its window
         self._worked_in.extend([hwnd for hwnd in parked_all() if hwnd not in self._worked_in])  # each of them is one to change to
+        if not parked:
+            # The picture moves a window that is partly outside it back in (_taken): done before the boxes are
+            # read, or they would be of the place it was at.
+            try:
+                if _keep_in_picture(tuple(self.agent_screen.screen[k] for k in ("x0", "y0", "width", "height"))):
+                    time.sleep(0.3)
+            except Exception:
+                pass                # the scan is made all the same
         found = _scan_agent_screen(self._seen, self, parked)
         x0, y0 = self.agent_screen.screen["x0"], self.agent_screen.screen["y0"]
         self.top_layer_tree, self.second_layer_tree, self.taskbar_tree = [], [], []

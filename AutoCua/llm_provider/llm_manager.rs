@@ -1437,6 +1437,50 @@ fn count<'py>(py: Python<'py>, u: &Obj<'py>, key: &str) -> PyResult<Obj<'py>> {
     int.call1((or(value, || Ok(0i32.into_pyobject(py)?.into_any()))?,))
 }
 
+/// `key` in the first of the usage's `details` dicts that has it, else 0. A
+/// provider may leave the dict out or send null for it.
+fn nested_count<'py>(py: Python<'py>, u: &Obj<'py>, details: &[&str], key: &str) -> PyResult<Obj<'py>> {
+    for name in details {
+        let inner = u.call_method1("get", (*name,))?;
+        if inner.is_instance_of::<PyDict>() {
+            let found = count(py, &inner, key)?;
+            if found.is_truthy()? {
+                return Ok(found);
+            }
+        }
+    }
+    Ok(0i32.into_pyobject(py)?.into_any())
+}
+
+/// With AUTOCUA_LLM_LOG set to a file, one JSON line per answered call: how
+/// long it took and its token counts, never a word of the prompt or the
+/// answer. A log that cannot be written never fails the call.
+fn log_call(me: &Obj<'_>, attempt: &Obj<'_>) {
+    let Some(path) = std::env::var_os("AUTOCUA_LLM_LOG").filter(|path| !path.is_empty()) else { return };
+    let line = (|| -> PyResult<String> {
+        let py = me.py();
+        let row = PyDict::new(py);
+        row.set_item("at", py.import("time")?.call_method0("time")?)?;
+        for (key, name) in [
+            ("provider", "provider"),
+            ("model", "model_short_name"),
+            ("mode", "mode"),
+            ("speed", "speed"),
+            ("seconds", "last_call_seconds"),
+        ] {
+            row.set_item(key, attr(me, name)?)?;
+        }
+        row.set_item("attempt", attempt)?;
+        row.call_method1("update", (attr(me, "last_usage")?,))?;
+        py.import("json")?.call_method1("dumps", (row,))?.extract()
+    })();
+    if let Ok(line) = line {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes());
+        }
+    }
+}
+
 // Manager to route requests to the correct LLM provider (its docstring is
 // CLASS_DOC, set in register()).
 #[pyclass(frozen, dict, weakref, subclass, name = "LLMManager")]
@@ -1608,8 +1652,9 @@ the other model's registry entry.\n\
     }
 
     #[doc = "Normalize a provider usage dict to {input_tokens, output_tokens,\n\
-total_tokens, context_tokens}, tolerating both key styles (Anthropic-style\n\
-input/output and OpenAI-style prompt/completion). Empty/missing -> zeros.\n\
+total_tokens, context_tokens, cached_tokens, reasoning_tokens}, tolerating\n\
+both key styles (Anthropic-style input/output and OpenAI-style\n\
+prompt/completion). Empty/missing -> zeros.\n\
 \n\
 context_tokens is the TRUE size of the prompt actually sent this turn — the\n\
 memory-bar number. A cached token still occupies the context window, so we\n\
@@ -1648,6 +1693,14 @@ This is exact for every provider:\n\
         usage.set_item("output_tokens", out)?;
         usage.set_item("total_tokens", tot)?;
         usage.set_item("context_tokens", context_tokens)?;
+        // The part of the input read from the prompt cache, and the part of
+        // the output that was hidden reasoning; 0 where the provider reports
+        // neither. Both are already inside the totals above, except
+        // Anthropic's cache_read, which input_tokens leaves out.
+        let cached = or(cache_read, || nested_count(py, &u, &["prompt_tokens_details", "input_tokens_details"], "cached_tokens"))?;
+        usage.set_item("cached_tokens", cached)?;
+        let details = ["completion_tokens_details", "output_tokens_details"];
+        usage.set_item("reasoning_tokens", nested_count(py, &u, &details, "reasoning_tokens")?)?;
         Ok(usage.into_any())
     }
 
@@ -1690,6 +1743,7 @@ Return shape: plain content string normally; in native-tools mode\n\
                 me.setattr("last_call_seconds", elapsed)?;
                 let normalize = attr(me, "_normalize_usage")?;
                 me.setattr("last_usage", normalize.call1((get(&response, "usage")?,))?)?;
+                log_call(me, &attempt);
                 if g(py, "sys")?.getattr("stdout")?.call_method0("isatty")?.is_truthy()? {
                     // \r first: overwrite any spinner residue so the line is
                     // clean. TTY-only — never leak into the UI subprocess pipe.

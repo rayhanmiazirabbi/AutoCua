@@ -75,6 +75,18 @@ roxmltree = "=0.21.1"
 # The folder walk under the grep and glob tools.
 walkdir = "2"
 
+[target.'cfg(windows)'.dependencies]
+# Screen capture (windows/engine/capture.rs): DXGI Desktop Duplication and
+# Windows Graphics Capture are COM and WinRT, which this binds. Microsoft's own;
+# its windows-core was in the lock file already.
+windows = { version = "0.62", features = [
+    "Foundation", "Foundation_Collections", "Foundation_Metadata", "Graphics", "Graphics_Capture", "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11", "Win32_Foundation", "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Performance", "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture", "Win32_UI_HiDpi", "Security",
+] }
+
 [target.'cfg(unix)'.dependencies]
 # The coder's killpg: a shell command runs in its own process group, so a
 # timeout or a stop kills everything it started.

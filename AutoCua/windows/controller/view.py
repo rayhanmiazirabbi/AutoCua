@@ -5,6 +5,7 @@ import logging
 import time
 import sys
 import os
+import re
 import threading
 import subprocess
 import uuid
@@ -15,6 +16,7 @@ from .task_tracker.service import TaskTrackerService
 from .scratchpad.service import ScratchpadService
 from .tool import ShellService
 from .hotkey.service import HotkeyService
+from ..engine import observe
 from AutoCua.universal_tool.web import WebService
 from .tool.screenshot import ScreenshotService
 try:
@@ -325,6 +327,7 @@ class ControllerView:
         self.task_tracker = TaskTrackerService()
         self.scratchpad_service = ScratchpadService()
         self.hotkey_service = HotkeyService(stop_event=stop_event)
+        self.hotkey_service.controller = self.controller_service
         self.screenshot_service = ScreenshotService(self.controller_service)
         self.shell_service = ShellService()
         self._full_shell = self.shell_service.sandbox   # what runs its commands on your screen (see `control`)
@@ -358,6 +361,8 @@ class ControllerView:
         self._phones_online = []      # The phones in the order they came online: their ids (slot_ids)
         self.daisy_chain = False      # Daisy chain mode: the phone sub-agent is reachable; set by the main driver (off = This PC)
         self.speed = None             # The main agent's speed, so a browser agent runs the same way
+        # Seconds the main driver waits before its next scan, set by each route_action. None: its own fixed second.
+        self.next_scan_wait = None
         self.scan_on = True           # The `scan` tool's switch; the main driver reads it each step
         self._control = 'full'        # Agent screen or your own screen: the main driver sets `control`
         # push_screen's question to the user, Yes or No, and ask_user's, which has no options (they write
@@ -863,7 +868,105 @@ class ControllerView:
             self._safe_cli_emit("await_end")
             self._cli_await_active = False
 
+    # What these did is only seen on the screen: with no "verification" in the result, nobody has looked yet.
+    _SCREEN_ACTIONS = {"click", "double_click", "triple_click", "right_click", "input", "scroll", "typewrite", "hotkey",
+                       "switch_app", "drag", "screenshot", "push_screen"}
+
+    # What `finish` can be proved by: the last of these in the turn is watched for its text.
+    _WATCHED_CALLS = {"left_click", "right_click", "input", "typewrite", "scroll", "hotkey", "switch_app",
+                      "then_click", "then_input"}
+
+    # Calls that act on a screen the model has not seen yet: they name their target, found by a scan made in between.
+    _THEN_CALLS = {"then_click", "then_input"}
+    # Calls whose [id] is of the scan the model saw, and means another element after a scan in between.
+    _ID_CALLS = {"left_click", "right_click", "input", "scroll", "screenshot"}
+    # What such a call never presses unless it was on the screen when the model chose it: it cannot be taken back.
+    _FINAL = re.compile(r"\b(send|submit|pay|buy|purchase|order|checkout|donate|transfer|delete|remove|erase|discard|format|reset|"
+                        r"uninstall|publish|post|share|confirm|sign|unsubscribe|replace|overwrite|empty)\b", re.I)
+    _THEN_WAIT = 2.0            # how long the named target is looked for
+
+    scanner = None              # the loop's own scanner (computer/service.rs), for the scan in between
+
+    @property
+    def hidden_tools(self):
+        """Tools the loop leaves out of the request (computer/service.rs): `finish` and the then_ calls where no
+        action is watched to its outcome, or with AUTOCUA_FINISH=0 and AUTOCUA_THEN=0."""
+        watched = self._control != 'agent_screen' and observe.adaptive()
+        hidden = set() if watched and os.environ.get("AUTOCUA_FINISH") != "0" else {"finish"}
+        return hidden if watched and self.scanner is not None and os.environ.get("AUTOCUA_THEN") != "0" else hidden | self._THEN_CALLS
+
+    def _proof_call(self, action_data):
+        """(the call whose outcome proves a `finish` that ends the turn, the text it must bring), or (None, "")."""
+        last = action_data[-1] if action_data else {}
+        text = str(last.get("expect_text") or "").strip() if last.get("type") == "finish" else ""
+        calls = [a for a in action_data if a.get("type") in self._WATCHED_CALLS]
+        return (calls[-1], text) if text and calls and "finish" not in self.hidden_tools else (None, "")
+
+    def _cannot_finish(self, results, proof):
+        """Why `finish` may not end the run, or None. It ends it only on what the engine saw, never on the model's word."""
+        if proof is None:
+            return "`finish` needs an expect_text and must be the last call, after an action on the screen that brings that text"
+        if self._cli_tasks or self._browser_tasks or self._android_tasks:
+            return "a sub-agent is still running"
+        return self._not_all_seen(results)
+
+    def _not_all_seen(self, results):
+        """What of this turn was not seen to work, or None."""
+        for r in results:
+            if r.get("status") != "success":
+                return f"'{r.get('action')}' before it did not succeed"
+            if r.get("verification", "verified" if r.get("action") not in self._SCREEN_ACTIONS else None) != "verified":
+                return f"'{r.get('action')}' before it was not verified ({r.get('observed') or 'it was not watched'})"
+        return None
+
+    def _named(self, name):
+        """The elements of the last scan with this name. Text that was only read off the picture counts where nothing else has it."""
+        wanted = " ".join(str(name).split()).casefold()
+        found = [(index, info) for index, info in self.controller_service.elements_mapping.items()
+                 if wanted and " ".join(str(info.get("name") or "").split()).casefold() == wanted]
+        return [f for f in found if f[1].get("type") != "OCR_TEXT"] or found
+
+    def _next_target(self, item, results, seen_before):
+        """(index of the element a then_ call names on the screen as it is now, None), or (None, why it is not pressed)."""
+        name = str(item.get("name") or "").strip()
+        if item["type"] in self.hidden_tools or not name:
+            return None, "it needs a name, and the scan on your own screen"
+        if not any(r.get("action") in self._SCREEN_ACTIONS for r in results):
+            return None, "no action came before it: use the [id] of what is on the screen"
+        unseen = self._not_all_seen(results)
+        if unseen:
+            return None, unseen
+        if item["type"] == "then_click" and self._FINAL.search(name) and " ".join(name.split()).casefold() not in seen_before:
+            return None, f"'{name}' may not be undone, so look at the screen before you press it"
+        end = time.monotonic() + self._THEN_WAIT
+        while True:
+            if self.stop_event and self.stop_event.is_set():
+                return None, "stopped by the user"
+            self.scanner.scan_elements()
+            self.set_elements(self.scanner.get_elements_mapping(), self.scanner.application_name)
+            found = self._named(name)
+            if len(found) == 1:
+                return found[0][0], None
+            if time.monotonic() >= end:
+                return None, f"{len(found)} elements are named '{name}' now, not one" if found else f"no element is named '{name}' now"
+            time.sleep(0.15)
+
     def route_action(self, action_data):
+        """Run the actions of a step (_route_action), and say how long the next scan has to wait for them: not at all
+        when each was watched to its outcome (engine/observe.py), a `wait` having been waited for already."""
+        self.next_scan_wait = None
+        try:
+            result = self._route_action(action_data)
+        finally:
+            self.controller_service.expected = {}
+        if self._control != 'agent_screen' and observe.adaptive():
+            results = result.get("results") or [result]
+            if all("verification" in r or r.get("action") not in self._SCREEN_ACTIONS or r.get("status") == "error"
+                   for r in results):
+                self.next_scan_wait = 0.0
+        return result
+
+    def _route_action(self, action_data):
         """
         Route actions to appropriate service based on action type
         
@@ -878,6 +981,10 @@ class ControllerView:
         try:
             results = []
             skip_reason = None   # set by agent_wait: the rest of the turn is not run
+            proof, proof_text = self._proof_call(action_data)
+            seen_before = {" ".join(str(info.get("name") or "").split()).casefold()
+                           for info in self.controller_service.elements_mapping.values()}
+            scanned_again = False
 
             for action_item in action_data:
                 # Check stop before every action
@@ -885,6 +992,9 @@ class ControllerView:
                     self.controller_service.release_all_inputs()
                     return {"status": "stopped", "action": "stop", "message": "Stopped by user"}
 
+                if results and results[-1].get("dialog") and not skip_reason:
+                    skip_reason = (f"Not run: the dialog '{results[-1]['dialog']}' opened before it. "
+                                   "Look at the screen first.")
                 if skip_reason:
                     results.append({"status": "skipped", "action": action_item.get("type"),
                                     "message": skip_reason})
@@ -894,6 +1004,28 @@ class ControllerView:
                 
                 if not action_type:
                     logger.warning(f"Action item missing 'type' field: {action_item}")
+                    continue
+
+                self.controller_service.expected = {"want_text": proof_text, "cap": 3.0} if action_item is proof else {}
+
+                if action_type in self._THEN_CALLS:
+                    element_id, refused = self._next_target(action_item, results, seen_before)
+                    scanned_again = True
+                    if refused:
+                        if self.stop_event and self.stop_event.is_set():
+                            continue            # the check at the top of the loop answers for it, or the one after it
+                        skip_reason = f"Not run: {refused}."
+                        results.append({"status": "skipped", "action": action_type, "message": skip_reason})
+                        continue
+                    result = (self.controller_service.click(element_id) if action_type == "then_click"
+                              else self.controller_service.input(element_id, action_item.get("text")))
+                    results.append(result)
+                    if result.get("status") == "error":
+                        skip_reason = "Not run: the call before it failed."
+                    continue
+                if scanned_again and action_type in self._ID_CALLS:
+                    skip_reason = "Not run: the [id]s are of the screen before the then_ call. Name the target with a then_ call, or look first."
+                    results.append({"status": "skipped", "action": action_type, "message": skip_reason})
                     continue
 
                 # Agent screen: a tool that does not work on the agent's own
@@ -1526,6 +1658,16 @@ class ControllerView:
                     logger.info(f"Task Complete: {summary}")
                     return {"status": "success", "action": "done", "summary": summary}
 
+                elif action_type == "finish":
+                    refused = self._cannot_finish(results, proof)
+                    if refused:
+                        results.append({"status": "skipped", "action": "finish",
+                                        "message": f"The run goes on: {refused}. Look at the screen."})
+                        continue
+                    ended = {"status": "success", "action": "done", "summary": action_item.get("value")}
+                    logger.info(f"Task Complete, seen by the engine: {ended['summary']}")
+                    return {**ended, "results": results + [ended]}
+
                 # Shell command execution (new flat format)
                 elif action_type == "shell":
                     # Main agent mode — value field only, with frontend animation
@@ -1535,8 +1677,17 @@ class ControllerView:
                     if self.shell_callback:
                         self.shell_callback("start", command)
                     
+                    # On the user's screen, a command that starts a program is over long before its window is there.
+                    on_screen = self._control != 'agent_screen'
+                    programs = observe.programs_in(command) if on_screen else []
+                    watch = self.controller_service._watch("launch", program=programs, cap=observe.LAUNCH) if programs else None
                     result = self.shell_service.run(command)
-                    
+                    if watch is not None and result.get("status") == "success":
+                        seen = self.controller_service.observer.end(watch, {}, 0)
+                        result["verification"], result["observed"] = seen["verification"], seen["observed"]
+                    elif on_screen and observe.adaptive():
+                        self.controller_service.observer.rest()
+
                     # Signal frontend: show success/fail result
                     if self.shell_callback:
                         shell_status = result.get("status", "failed")

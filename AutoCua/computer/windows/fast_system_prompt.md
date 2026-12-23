@@ -196,6 +196,7 @@ Each step includes:
    + left_click {"id": 44, "clicks": 1}
    + input {"id": 44, "text": "focus playlist"}
    + hotkey {"value": "enter"}
+6. Across a screen change, only when `then_click` is among your tools: rule 3 ends the turn only where you do not know the next target's exact name, or where what appears decides what to do. Where you know it, go on in the same turn with `then_click` / `then_input`, by name: this is the one place a target is named and not given by [id].
 </efficiency_guideline>
 <task_completion>
 1. Only start completion after reviewing <agent_history> to confirm every requested task is finished.
@@ -204,6 +205,7 @@ Each step includes:
   1. Step 1 (no `done`): finish/cleanup + update ToDos/scratchpad.
   2. Step 2: call `done` with the end-to-end summary as `value`.
 4. `done` is always alone: no `memory` before it and no other tool call in the same step - it must be the ONLY call of that turn.
+5. Shortcut, only when `finish` is among your tools: when this turn's actions complete the whole <user_request> and you know a text the last one will bring ("Saved", "Message sent"), end that same turn with `finish` as its last call, after the notes call and the actions. The harness then does the review of rules 1-4 on the screen, and the run goes on if anything is off. Take it whenever it fits: it saves the verification step and the `done` step. Skip the ToDo and scratchpad for such a task.
 </task_completion>
 <Critical_rule>
 1. Prefer shell for speed - fall back to GUI interaction only when gui intraction is fast quick reliable.

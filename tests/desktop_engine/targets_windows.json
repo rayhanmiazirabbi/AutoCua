@@ -1,0 +1,205 @@
+{
+  "fast": {
+    "latency": {
+      "dispatch/mouse_sendinput": {
+        "cold_ms": 0.153,
+        "warm_samples": 500,
+        "p50_ms": 0.02,
+        "p95_ms": 0.032,
+        "p99_ms": 0.067
+      },
+      "dispatch/key_sendinput": {
+        "cold_ms": 1.323,
+        "warm_samples": 500,
+        "p50_ms": 1.271,
+        "p95_ms": 2.269,
+        "p99_ms": 2.706
+      },
+      "dispatch/mouse_pyautogui_as_used": {
+        "cold_ms": 100.143,
+        "warm_samples": 30,
+        "p50_ms": 100.391,
+        "p95_ms": 100.623,
+        "p99_ms": 102.115
+      },
+      "capture/gdi_primary": {
+        "cold_ms": 30.21,
+        "warm_samples": 200,
+        "p50_ms": 33.261,
+        "p95_ms": 37.042,
+        "p99_ms": 42.007
+      },
+      "capture/imagegrab_primary": {
+        "cold_ms": 38.757,
+        "warm_samples": 200,
+        "p50_ms": 33.236,
+        "p95_ms": 37.442,
+        "p99_ms": 41.765
+      },
+      "capture/engine_primary": {
+        "cold_ms": 73.326,
+        "warm_samples": 40,
+        "p50_ms": 66.236,
+        "p95_ms": 73.179,
+        "p99_ms": 79.024
+      },
+      "change/same_1080p": {
+        "cold_ms": 6.418,
+        "warm_samples": 200,
+        "p50_ms": 6.365,
+        "p95_ms": 7.2,
+        "p99_ms": 7.363
+      },
+      "change/small_1080p": {
+        "cold_ms": 6.423,
+        "warm_samples": 200,
+        "p50_ms": 6.434,
+        "p95_ms": 7.276,
+        "p99_ms": 7.873
+      },
+      "change/whole_1080p": {
+        "cold_ms": 6.495,
+        "warm_samples": 200,
+        "p50_ms": 6.648,
+        "p95_ms": 8.023,
+        "p99_ms": 8.529
+      }
+    },
+    "notes": []
+  },
+  "mcp": {
+    "latency": {
+      "mcp/http_list_tools": {
+        "cold_ms": 7.981,
+        "warm_samples": 300,
+        "p50_ms": 3.822,
+        "p95_ms": 5.717,
+        "p99_ms": 6.622
+      },
+      "mcp/http_empty_tool": {
+        "cold_ms": 2.958,
+        "warm_samples": 300,
+        "p50_ms": 2.388,
+        "p95_ms": 3.414,
+        "p99_ms": 3.949
+      },
+      "mcp/stdio_list_tools": {
+        "cold_ms": 3.429,
+        "warm_samples": 300,
+        "p50_ms": 2.352,
+        "p95_ms": 3.277,
+        "p99_ms": 4.134
+      },
+      "mcp/stdio_empty_tool": {
+        "cold_ms": 1.465,
+        "warm_samples": 300,
+        "p50_ms": 1.05,
+        "p95_ms": 1.316,
+        "p99_ms": 1.462
+      }
+    },
+    "notes": []
+  },
+  "continuous": {
+    "imagegrab_primary": {
+      "fps": 26.0,
+      "cpu_one_core": 47.7,
+      "cpu_whole_machine": 2.98
+    },
+    "gdi_primary_no_compare": {
+      "fps": 30.0,
+      "cpu_one_core": 29.3,
+      "cpu_whole_machine": 1.83
+    },
+    "engine_primary": {
+      "fps": 13.7,
+      "cpu_one_core": 59.3,
+      "cpu_whole_machine": 3.71
+    }
+  },
+  "idle": {
+    "cpu_one_core_per_7s": [
+      0.223,
+      0.223,
+      0.223,
+      0.223,
+      0.223,
+      0.223
+    ],
+    "cpu_one_core": 0.223,
+    "cpu_whole_machine": 0.0139,
+    "rss_mb": 136.6,
+    "processes": 1
+  },
+  "interference": {
+    "control_mouse_and_key_injected": {
+      "injected_mouse": 2,
+      "injected_keys": 1,
+      "real_mouse": 0,
+      "real_keys": 0,
+      "hooked": true,
+      "samples": 64,
+      "focus": [],
+      "clipboard": [],
+      "window": []
+    },
+    "agent_screen_working": {
+      "injected_mouse": 0,
+      "injected_keys": 0,
+      "real_mouse": 0,
+      "real_keys": 0,
+      "hooked": true,
+      "samples": 1004,
+      "focus": [],
+      "clipboard": [],
+      "window": [],
+      "actions": [
+        [
+          5.03,
+          "input",
+          "verified"
+        ],
+        [
+          5.26,
+          "typewrite",
+          "success"
+        ],
+        [
+          6.77,
+          "click",
+          "success"
+        ],
+        [
+          9.51,
+          "input",
+          "verified"
+        ],
+        [
+          9.74,
+          "typewrite",
+          "success"
+        ],
+        [
+          11.25,
+          "click",
+          "success"
+        ],
+        [
+          14.0,
+          "input",
+          "verified"
+        ],
+        [
+          14.23,
+          "typewrite",
+          "success"
+        ],
+        [
+          15.74,
+          "click",
+          "success"
+        ]
+      ]
+    }
+  }
+}

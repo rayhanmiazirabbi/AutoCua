@@ -1,0 +1,527 @@
+{
+  "total_p50_ms": 259.4,
+  "total_max_ms": 331.8,
+  "stages": {
+    "get_topmost_layers": {
+      "start_p50_ms": 0.4,
+      "p50_ms": 3.5,
+      "max_ms": 6.9,
+      "calls": 51
+    },
+    "_update_taskbar_visibility": {
+      "start_p50_ms": 4.0,
+      "p50_ms": 0.4,
+      "max_ms": 0.8,
+      "calls": 51
+    },
+    "_scan_with_win32_parallel": {
+      "start_p50_ms": 7.8,
+      "p50_ms": 2.5,
+      "max_ms": 9.0,
+      "calls": 51
+    },
+    "_scan_with_raw_uia_parallel": {
+      "start_p50_ms": 8.3,
+      "p50_ms": 138.2,
+      "max_ms": 168.2,
+      "calls": 51
+    },
+    "_scan_taskbar_parallel": {
+      "start_p50_ms": 4.7,
+      "p50_ms": 67.7,
+      "max_ms": 90.9,
+      "calls": 51
+    },
+    "scan": {
+      "start_p50_ms": 0.4,
+      "p50_ms": 126.9,
+      "max_ms": 229.3,
+      "calls": 51
+    },
+    "_scan_window_cached": {
+      "start_p50_ms": 8.5,
+      "p50_ms": 250.0,
+      "max_ms": 322.3,
+      "calls": 51
+    },
+    "_scan_layer": {
+      "start_p50_ms": 4.7,
+      "p50_ms": 253.7,
+      "max_ms": 325.7,
+      "calls": 51
+    },
+    "_dedupe_and_merge": {
+      "start_p50_ms": 258.4,
+      "p50_ms": 0.0,
+      "max_ms": 0.0,
+      "calls": 51
+    },
+    "_filter_and_merge_ocr": {
+      "start_p50_ms": 258.4,
+      "p50_ms": 0.7,
+      "max_ms": 0.9,
+      "calls": 51
+    }
+  },
+  "runs": [
+    {
+      "ms": 275.3,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 245.4,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 266.6,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 260.3,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 241.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 285.6,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 252.1,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 258.7,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 277.2,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 249.0,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 257.7,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 258.1,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 266.9,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 253.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 260.2,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 256.5,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 257.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 280.2,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 256.2,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 262.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 245.3,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 244.9,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 259.4,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 248.7,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 263.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 261.5,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 266.5,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 256.3,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 245.6,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 331.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 253.0,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 265.3,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 249.1,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 267.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 314.1,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 257.6,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 257.6,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 258.6,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 266.5,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 249.3,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 255.4,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 209,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 276.9,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 274.5,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 272.9,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 260.1,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 259.4,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 259.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 256.9,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 274.8,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 313.0,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 214,
+      "taskbar": 30,
+      "win32": 0
+    },
+    {
+      "ms": 277.3,
+      "app": "Chrome_WidgetWin_1",
+      "browser": false,
+      "second_layer": false,
+      "elements": 223,
+      "taskbar": 30,
+      "win32": 0
+    }
+  ]
+}

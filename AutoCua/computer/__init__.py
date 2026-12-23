@@ -117,6 +117,7 @@ def _bind_windows():
     from .skills import DomainKnowledgeService
     from .. import data_extraction
     from ..utils.chrome import find_chrome
+    from . import speedups
     for name, value in list(locals().items()):
         setattr(service, name, value)
 

@@ -59,7 +59,8 @@ chat_id = None
 #              done on screen instead. (mac only; harmless elsewhere.)
 # shell is kept on purpose (owner decision, 2026-10-11).
 # Recording off: every tool is sent, exactly as before.
-OFF_TOOLS = frozenset(("open_app", "sub_agent", "agent_wait", "web", "applescript"))
+OFF_TOOLS = frozenset(("open_app", "sub_agent", "agent_wait", "web", "applescript",
+                       "then_click", "then_input"))     # their targets are not on the recorded screen
 
 
 def live_tools(tools):

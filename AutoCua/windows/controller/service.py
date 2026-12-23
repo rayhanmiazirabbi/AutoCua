@@ -12,11 +12,16 @@ from ctypes import wintypes
 warnings.filterwarnings("ignore", category=SyntaxWarning, module="pywinauto")
 import win32api
 import win32con
-import pyautogui
 from interception import Interception, MouseStroke
 from PIL import ImageGrab
 import numpy as np
+from pywinauto.timings import Timings
 from .tool.kernel_input import release_all_inputs as kernel_release
+from ..engine import input as native_input
+from ..engine.target import what_changed
+from ..engine import observe
+from ..engine.capture import grab
+from ..engine.verify import Verdict, element_text, wait_for_text
 
 # Interception mouse constants for UIPI-protected windows
 # Note: Interception driver uses different constants than win32api
@@ -28,14 +33,12 @@ INTERCEPTION_MOUSE_MOVE_RELATIVE = 0x000
 INTERCEPTION_MOUSE_MOVE_ABSOLUTE = 0x001
 INTERCEPTION_MOUSE_VIRTUAL_DESKTOP = 0x002
 
-# Apps where pyautogui is blocked (UIPI-protected) — routed to kernel typewrite
+# Between two typed characters, in seconds: an app reads one before the next comes.
+TYPE_PACE = 0.01
+
+# Apps where SendInput is blocked (UIPI-protected) — routed to kernel typewrite
 KERNEL_INPUT_APPS = ["Windows Security"]
 
-# Configure pyautogui for instant movement
-pyautogui.MINIMUM_DURATION = 0
-pyautogui.MINIMUM_SLEEP = 0
-pyautogui.PAUSE = 0
-pyautogui.FAILSAFE = False
 
 # Configure logger
 logger = logging.getLogger(__name__)
@@ -178,10 +181,16 @@ def _save_clipboard():
     return saved
 
 
-def _restore_clipboard(saved):
-    """Best-effort: put every saved format back, in the order it came off."""
+def _restore_clipboard(saved, only_if_sequence=None):
+    """Best-effort: put every saved format back, in the order it came off.
+
+    With `only_if_sequence`, nothing is done when something else has written the
+    clipboard since. It is asked while the clipboard is held open, so nothing can
+    write between the question and the restore."""
     try:
         with _own_clipboard():
+            if only_if_sequence is not None and _user32.GetClipboardSequenceNumber() != only_if_sequence:
+                return
             _user32.EmptyClipboard()
             for fmt, data in saved or ():
                 try:
@@ -430,8 +439,10 @@ def _agent_screen_click_through(hwnd):
 def _agent_screen_windows():
     """The top-level windows of this thread's desktop that are on show, the one in front first, as the
     Agent screen's picture counts them (is_shown in agent_screen/windows/Win_CUA.rs): visible, not minimized, not
-    hidden by Windows itself, not fully clear, of some size, and no empty taskbar. The Windows 11 taskbar
-    draws with XAML, which runs on the main desktop only: on the second its window is there, but black."""
+    hidden by Windows itself, not fully clear, of some size, and no taskbar. The Windows 11 taskbar
+    draws with XAML, which runs on the main desktop only: on the second its window is there, but black. About
+    10 s after the desktop starts it gets its content window all the same (measured), and UI Automation then
+    lists its buttons, so having content does not make it one to work in."""
     found, hwnd = [], _user32.GetTopWindow(None)
     for _ in range(5000):
         if not hwnd:
@@ -441,11 +452,10 @@ def _agent_screen_windows():
         clear = (_agent_screen_style(hwnd) & _EX_LAYERED
                  and _user32.GetLayeredWindowAttributes(hwnd, None, ctypes.byref(alpha), ctypes.byref(flags))
                  and flags.value & 2 and alpha.value == 0)
-        empty = (_agent_screen_class(hwnd) in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd") and not _user32.FindWindowExW(
-            hwnd, None, "Windows.UI.Composition.DesktopWindowContentBridge", None))
+        taskbar = _agent_screen_class(hwnd) in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd")
         sized = _user32.GetWindowRect(hwnd, ctypes.byref(box)) and box.right > box.left and box.bottom > box.top
         if (_user32.IsWindowVisible(hwnd) and not _user32.IsIconic(hwnd) and not hidden and not clear
-                and not empty and sized):
+                and not taskbar and sized):
             found.append(hwnd)
         hwnd = _user32.GetWindow(hwnd, 2)           # the next one down
     return found
@@ -551,6 +561,62 @@ def _agent_screen_type(text):
                    else "the app stopped taking the text")
             raise _NotDone(f"{why}: {typed} of {len(units)} characters were typed")
     return _agent_screen_title(top)
+
+
+def _agent_screen_read_back(hwnd, x, y, value, timeout=1.0):
+    """Whether the text box at a point of the window `hwnd` holds `value` now: a Verdict (engine/verify.py). It
+    is read through UI Automation, as the scan reads the window, on a thread of the window's desktop.
+    "unknown" when no text box can be read there: the window closed, a password, an app that names none."""
+    import comtypes
+    import comtypes.client
+    api = comtypes.client.GetModule("UIAutomationCore.dll")
+    comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+    try:
+        def text():
+            uia = comtypes.CoCreateInstance(api.CUIAutomation._reg_clsid_, interface=api.IUIAutomation,
+                                            clsctx=comtypes.CLSCTX_INPROC_SERVER)
+            # 30003: the kind of element. 50004: Edit, 50030: Document.
+            boxes = uia.CreateOrCondition(uia.CreatePropertyCondition(30003, 50004),
+                                          uia.CreatePropertyCondition(30003, 50030))
+            found = uia.ElementFromHandle(hwnd).FindAll(7, boxes)
+            here = []
+            for i in range(found.Length):
+                box = found.GetElement(i)
+                r = box.CurrentBoundingRectangle
+                if r.left <= x < r.right and r.top <= y < r.bottom:
+                    here.append(((r.right - r.left) * (r.bottom - r.top), i, box))
+            if not here:
+                raise ValueError("no text box there")
+            box = min(here)[2]                      # the innermost: a page is a Document around its fields
+            if box.CurrentIsPassword:
+                raise ValueError("a password is not read")
+
+            def by_value():
+                return box.GetCurrentPattern(10002).QueryInterface(api.IUIAutomationValuePattern).CurrentValue
+
+            def by_text():
+                pattern = box.GetCurrentPattern(10014).QueryInterface(api.IUIAutomationTextPattern)
+                return pattern.DocumentRange.GetText(-1)
+
+            # A Document's Value can be the page's address, so its text goes first.
+            first, second = (by_text, by_value) if box.CurrentControlType == 50030 else (by_value, by_text)
+            try:
+                return first()
+            except (ValueError, comtypes.COMError):     # it does not offer that one
+                return second()
+
+        return wait_for_text(text, value, timeout=timeout)
+    finally:
+        comtypes.CoUninitialize()
+
+
+def _input_message(verdict):
+    """input's message to the model, for what reading the field back gave."""
+    if verdict.status == "verified":
+        return "the field holds the value"
+    if verdict.status == "not_verified":
+        return "the input was sent, but the field does not hold the value: verify yourself using Raw Vision"
+    return "verify yourself using Raw Vision"
 
 
 def _agent_screen_is_winui(hwnd):
@@ -1853,25 +1919,28 @@ class ControllerService:
         self.elements_mapping = {}  # Will store {index: element_info}
         self.application_name = ""  # Current application name for typing mode detection
         self.stop_event = stop_event
+        # What became of each action on the user's screen, in place of a fixed wait (engine/observe.py)
+        self.observer = observe.Observer(stop_event)
+        self.expected = {}      # what the caller of the next action says will come: want_text, want_window, cap
         # True on the Agent screen (ControllerView.control): the agent works on a
         # desktop of its own (agent_screen/windows), the tools below act there,
         # and the user's keys and buttons are never touched.
         self.agent_screen = False
 
     def release_all_inputs(self):
-        """Emergency release all hardware inputs (keyboard + mouse) via both Interception and pyautogui.
+        """Emergency release all hardware inputs (keyboard + mouse) via both Interception and SendInput.
         Not on the Agent screen: the keys held down then are the user's."""
         if self.agent_screen:
             return
         kernel_release()
         try:
-            for key in ['shift', 'ctrl', 'alt', 'shiftleft', 'shiftright', 'ctrlleft', 'ctrlright', 'altleft', 'altright']:
-                pyautogui.keyUp(key)
-            pyautogui.mouseUp(button='left')
-            pyautogui.mouseUp(button='right')
-            logger.info("Emergency release: all inputs released via pyautogui")
+            # Shift, Ctrl and Alt, then the left and the right one of each.
+            native_input.release(0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5)
+            native_input.button_up("left")
+            native_input.button_up("right")
+            logger.info("Emergency release: all inputs released via SendInput")
         except Exception as e:
-            logger.error(f"pyautogui emergency release failed: {e}")
+            logger.error(f"SendInput emergency release failed: {e}")
     
     def _move_mouse_smoothly(self, target_x, target_y):
         """Move mouse smoothly to target position"""
@@ -1966,7 +2035,11 @@ class ControllerService:
                 return (rect.left + width // 2, rect.top + height // 2)
             
             # Capture element region from screen
-            img = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom))
+            img = grab()        # the primary monitor
+            if rect.left >= 0 and rect.top >= 0 and rect.right <= img.width and rect.bottom <= img.height:
+                img = img.crop((rect.left, rect.top, rect.right, rect.bottom))
+            else:
+                img = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom))
             pixels = np.array(img)
             
             # Convert to grayscale for faster processing
@@ -2171,8 +2244,41 @@ class ControllerService:
         """
         self.elements_mapping = elements_mapping
         self.application_name = application_name
+        if not self.agent_screen:
+            self.observer.ready()
         logger.info(f"Controller received {len(self.elements_mapping)} elements for '{application_name}'")
         
+    def _stale(self, index, action):
+        """An error to return when the element is not what the scan said any more, else None."""
+        info = self.elements_mapping[index]
+        changed = what_changed(info)
+        if not changed:
+            return None
+        return {
+            "status": "error",
+            "action": action,
+            "index": index,
+            "message": f"Element {index} ('{info.get('name', 'Unknown')}') {changed}. Nothing was done. Look at the screen again."
+        }
+
+    def _watch(self, action, index=None, **want):
+        """Begin to watch an action on the user's screen, right before its input. None with the fixed waits."""
+        info = self.elements_mapping.get(index) if index is not None else None
+        return self.observer.begin(action, info, self.elements_mapping, **{**want, **self.expected})
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _no_rest(watch):
+        """pywinauto waits 90 ms after each click for the program to take it: not while the action is watched."""
+        before = Timings.after_clickinput_wait
+        if watch is not None:
+            watch.sent = time.perf_counter()
+            Timings.after_clickinput_wait = 0
+        try:
+            yield
+        finally:
+            Timings.after_clickinput_wait = before
+
     def click(self, index):
         """
         Click on element by index using pywinauto's native click (live coordinates)
@@ -2202,14 +2308,19 @@ class ControllerService:
             if self.agent_screen:
                 return self._click_on_agent_screen(index, 1)
 
+            stale = self._stale(index, "click")
+            if stale:
+                return stale
+
             # OCR_TEXT: no pywinauto element, use coordinate-based click
             if element is None:
                 click_x, click_y = self._find_click_point(element_info['rect'])
                 self._move_mouse_smoothly(click_x, click_y)
                 time.sleep(0.05)
-                pyautogui.click(click_x, click_y)
-                time.sleep(1.0)
-                return {"status": "success", "action": "click", "index": index, "element_name": element_info.get('name', 'Unknown')}
+                watch = self._watch("click", index)
+                native_input.click(click_x, click_y)
+                return self.observer.end(watch, {"status": "success", "action": "click", "index": index,
+                                                 "element_name": element_info.get('name', 'Unknown')}, 1.0)
             
             # Check if element is hidden (not clickable)
             visibility = element_info.get('visibility', 'full')
@@ -2225,6 +2336,7 @@ class ControllerService:
             # For partial elements, try InvokePattern first (no mouse, no coordinates)
             # Falls back to coordinate click if element doesn't support invoke
             if visibility.startswith('partial'):
+                invoked = False
                 try:
                     import comtypes.client
                     _UIA_module = comtypes.client.GetModule("UIAutomationCore.dll")
@@ -2232,18 +2344,20 @@ class ControllerService:
                     invoke_raw = raw_element.GetCurrentPattern(10000)  # UIA_InvokePatternId
                     if invoke_raw:
                         invoke_iface = invoke_raw.QueryInterface(_UIA_module.IUIAutomationInvokePattern)
+                        watch = self._watch("click", index)
+                        invoked = True      # also when the call fails: a program can take it and not come back
                         invoke_iface.Invoke()
-                        print(f"✅ InvokePattern clicked element {index} (visibility={visibility})")
-                        time.sleep(1.0)
-                        return {
-                            "status": "success",
-                            "action": "click",
-                            "index": index,
-                            "element_name": element_info.get('name', 'Unknown'),
-                            "method": "invoke"
-                        }
                 except Exception:
                     pass  # No invoke support, fall through to coordinate click
+                if invoked:     # outside the try: what goes wrong from here on must not lead to a second click
+                    print(f"✅ InvokePattern clicked element {index} (visibility={visibility})")
+                    return self.observer.end(watch, {
+                        "status": "success",
+                        "action": "click",
+                        "index": index,
+                        "element_name": element_info.get('name', 'Unknown'),
+                        "method": "invoke"
+                    }, 1.0)
             
             # Try native pywinauto click first (uses live coordinates)
             try:
@@ -2266,7 +2380,9 @@ class ControllerService:
                 rel_y = max(0, min(rel_y, elem_height - 1))
                     
                 # Use pywinauto's native click with relative coords (fetches live position internally)
-                element.click_input(coords=(rel_x, rel_y))
+                watch = self._watch("click", index)
+                with self._no_rest(watch):
+                    element.click_input(coords=(rel_x, rel_y))
                 
                 logger.info(f"Clicked element {index} at relative coords ({rel_x}, {rel_y})")
                 
@@ -2295,15 +2411,12 @@ class ControllerService:
                 else:
                     raise click_error
             
-            # Wait 1 second after click to let UI update
-            time.sleep(1.0)
-            
-            return {
+            return self.observer.end(watch, {
                 "status": "success",
                 "action": "click", 
                 "index": index,
                 "element_name": element_info.get('name', 'Unknown')
-            }
+            }, 1.0)
             
         except Exception as e:
             logger.error(f"Error clicking element {index}: {str(e)}")
@@ -2314,7 +2427,20 @@ class ControllerService:
                 "message": str(e)
             }
     
-    def _paste_text(self, text, element=None):
+    def _until(self, met, seconds):
+        """Wait until met() is true, but no longer than `seconds`. False when it was not, or cannot be asked."""
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                if met():
+                    return True
+            except Exception:
+                return False
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.005)
+
+    def _paste_text(self, text, element=None, landed=None):
         """Insert `text` verbatim via the clipboard (Ctrl+V).
 
         The insertion path for `input` (every value) and for multi-line
@@ -2344,6 +2470,9 @@ class ControllerService:
           * if something else wrote the clipboard while the paste was in
             flight (the user copied something), it is left alone.
 
+        `landed()`, when given, says whether the text is in the field: the app has
+        read the clipboard then, and it goes back at once.
+
         Raises _ClipboardUnavailable, before any key is sent, when the value
         cannot be put on the clipboard; the user's clipboard is put back first.
         """
@@ -2368,20 +2497,21 @@ class ControllerService:
                 _restore_clipboard(saved)
             raise _ClipboardUnavailable(str(e)) from e
 
-        time.sleep(0.05)
-        if element is not None:
-            element.type_keys('^v', with_spaces=True)
-        else:
-            pyautogui.hotkey('ctrl', 'v')
-        time.sleep(max(0.8, len(text) * 0.005))
-
-        # Put the user's clipboard back, unless something else wrote to it
-        # meanwhile (the user copied something during the paste).
         try:
-            if _user32.GetClipboardSequenceNumber() == ours:
-                _restore_clipboard(saved)
-        except Exception:
-            pass
+            time.sleep(0.05)
+            if element is not None:
+                element.type_keys('^v', with_spaces=True)
+            else:
+                native_input.press(0x11, 0x56)      # Ctrl+V
+            patience = max(0.8, len(text) * 0.005)
+            if landed is None:
+                time.sleep(patience)
+            else:
+                self._until(landed, patience)
+        finally:
+            # Put the user's clipboard back, also when the paste failed, unless
+            # something else wrote to it meanwhile (the user copied something).
+            _restore_clipboard(saved, only_if_sequence=ours)
 
     def input(self, index, value):
         """
@@ -2414,6 +2544,10 @@ class ControllerService:
             # the code below, which uses the user's mouse, keyboard and clipboard.
             if self.agent_screen:
                 return self._input_on_agent_screen(index, value)
+
+            stale = self._stale(index, "input")
+            if stale:
+                return stale
             
             # Check if element is hidden (not interactable)
             visibility = element_info.get('visibility', 'full')
@@ -2427,14 +2561,21 @@ class ControllerService:
                 }
             
             # Click to focus using pywinauto's native click (handles coordinate updates internally)
+            quick = observe.adaptive()
             element.click_input()
-            time.sleep(0.1)
+            if quick:           # the keys below must not go to what had the cursor before
+                self._until(lambda: element.element_info.element.CurrentHasKeyboardFocus, 0.3)
+            else:
+                time.sleep(0.1)
             
             # Clear existing content using element.type_keys (targets specific element)
             element.type_keys('^a', with_spaces=True)  # Ctrl+A to select all
             time.sleep(0.05)
             element.type_keys('{BACKSPACE}', with_spaces=True)  # Backspace to delete
-            time.sleep(0.05)
+            # Seen empty, whatever it holds later is the new value and not the old one.
+            empty = quick and self._until(lambda: not element_text(element).strip("\r\n"), 0.3)
+            if not quick:
+                time.sleep(0.05)
             
             # The value is INSERTED whole through the clipboard (Ctrl+V into the
             # element) — single-line and multi-line alike, from the first
@@ -2448,12 +2589,13 @@ class ControllerService:
             # as the fallback when the clipboard itself can't be used (another
             # process holds it open — pyperclip gives up after its retries).
             value = "" if value is None else str(value)
+            watch = self._watch("filled", index, value=value)
             pasted = False
             if value:
                 if self.stop_event and self.stop_event.is_set():
                     return {"status": "stopped", "action": "input", "message": "Stopped by user"}
                 try:
-                    self._paste_text(value, element=element)
+                    self._paste_text(value, element=element, landed=watch.there if watch and empty else None)
                     pasted = True
                 except _ClipboardUnavailable as e:
                     logger.info(f"clipboard unavailable ({e}); typing the value instead")
@@ -2466,15 +2608,27 @@ class ControllerService:
             # before giving the clipboard back); only keystrokes need the
             # per-character settle (20 ms/char, min 0.5 s).
             wait_time = 0 if pasted else max(0.5, len(value) * 0.02)
+            if watch is not None:
+                if not pasted:
+                    watch.cap += wait_time
+                result = self.observer.end(watch, {"status": "success", "action": "input", "index": index, "value": value,
+                                                   "element_name": element_info.get('name', 'Unknown')}, 0)
+                result.setdefault("message", "the field holds the value")
+                return result
             time.sleep(wait_time)
-            
+
+            # Sent is not done: read the field back. "status" says the input was sent,
+            # "verification" whether the field holds it ("unknown": it cannot be read).
+            verdict = wait_for_text(lambda: element_text(element), value, timeout=1.0)
+
             return {
                 "status": "success",
                 "action": "input",
                 "index": index,
                 "value": value,
                 "element_name": element_info.get('name', 'Unknown'),
-                "message": "verify yourself using Raw Vision"
+                "verification": verdict.status,
+                "message": _input_message(verdict)
             }
             
         except Exception as e:
@@ -2514,14 +2668,19 @@ class ControllerService:
             if self.agent_screen:
                 return self._click_on_agent_screen(index, 2)
 
+            stale = self._stale(index, "double_click")
+            if stale:
+                return stale
+
             # OCR_TEXT: no pywinauto element, use coordinate-based double click
             if element is None:
                 click_x, click_y = self._find_click_point(element_info['rect'])
                 self._move_mouse_smoothly(click_x, click_y)
                 time.sleep(0.05)
-                pyautogui.click(click_x, click_y, clicks=2, interval=0.05)
-                time.sleep(1.0)
-                return {"status": "success", "action": "double_click", "index": index, "element_name": element_info.get('name', 'Unknown')}
+                watch = self._watch("double_click", index)
+                native_input.click(click_x, click_y, clicks=2, interval=0.05)
+                return self.observer.end(watch, {"status": "success", "action": "double_click", "index": index,
+                                                 "element_name": element_info.get('name', 'Unknown')}, 1.0)
             
             # Check if element is hidden (not clickable)
             visibility = element_info.get('visibility', 'full')
@@ -2554,7 +2713,9 @@ class ControllerService:
                 rel_y = max(0, min(rel_y, elem_height - 1))
                 
                 # Use pywinauto's native double-click with relative coords (fetches live position internally)
-                element.double_click_input(coords=(rel_x, rel_y))
+                watch = self._watch("double_click", index)
+                with self._no_rest(watch):
+                    element.double_click_input(coords=(rel_x, rel_y))
                 
                 logger.info(f"Double-clicked element {index} at relative coords ({rel_x}, {rel_y})")
                 
@@ -2583,15 +2744,12 @@ class ControllerService:
                 else:
                     raise click_error
             
-            # Wait 1 second after double-click to let UI update
-            time.sleep(1.0)
-            
-            return {
+            return self.observer.end(watch, {
                 "status": "success",
                 "action": "double_click", 
                 "index": index,
                 "element_name": element_info.get('name', 'Unknown')
-            }
+            }, 1.0)
             
         except Exception as e:
             logger.error(f"Error double-clicking element {index}: {str(e)}")
@@ -2631,14 +2789,19 @@ class ControllerService:
             if self.agent_screen:
                 return self._click_on_agent_screen(index, 3)
 
+            stale = self._stale(index, "triple_click")
+            if stale:
+                return stale
+
             # OCR_TEXT: no pywinauto element, use coordinate-based triple click
             if element is None:
                 click_x, click_y = self._find_click_point(element_info['rect'])
                 self._move_mouse_smoothly(click_x, click_y)
                 time.sleep(0.05)
-                pyautogui.click(click_x, click_y, clicks=3, interval=0.05)
-                time.sleep(1.0)
-                return {"status": "success", "action": "triple_click", "index": index, "element_name": element_info.get('name', 'Unknown')}
+                watch = self._watch("triple_click", index)
+                native_input.click(click_x, click_y, clicks=3, interval=0.05)
+                return self.observer.end(watch, {"status": "success", "action": "triple_click", "index": index,
+                                                 "element_name": element_info.get('name', 'Unknown')}, 1.0)
 
             visibility = element_info.get('visibility', 'full')
             if visibility == 'hidden':
@@ -2668,7 +2831,8 @@ class ControllerService:
 
                 self._move_mouse_smoothly(abs_x, abs_y)
                 time.sleep(0.05)
-                pyautogui.click(abs_x, abs_y, clicks=3, interval=0.05)
+                watch = self._watch("triple_click", index)
+                native_input.click(abs_x, abs_y, clicks=3, interval=0.05)
 
                 logger.info(f"Triple-clicked element {index} at ({abs_x}, {abs_y})")
 
@@ -2696,14 +2860,12 @@ class ControllerService:
                 else:
                     raise click_error
 
-            time.sleep(1.0)
-
-            return {
+            return self.observer.end(watch, {
                 "status": "success",
                 "action": "triple_click",
                 "index": index,
                 "element_name": element_info.get('name', 'Unknown')
-            }
+            }, 1.0)
 
         except Exception as e:
             logger.error(f"Error triple-clicking element {index}: {str(e)}")
@@ -2742,14 +2904,19 @@ class ControllerService:
             if self.agent_screen:
                 return self._click_on_agent_screen(index, 1, right=True)
 
+            stale = self._stale(index, "right_click")
+            if stale:
+                return stale
+
             # OCR_TEXT: no pywinauto element, use coordinate-based right click
             if element is None:
                 click_x, click_y = self._find_click_point(element_info['rect'])
                 self._move_mouse_smoothly(click_x, click_y)
                 time.sleep(0.05)
-                pyautogui.rightClick(click_x, click_y)
-                time.sleep(1.0)
-                return {"status": "success", "action": "right_click", "index": index, "element_name": element_info.get('name', 'Unknown')}
+                watch = self._watch("right_click", index)
+                native_input.click(click_x, click_y, button="right")
+                return self.observer.end(watch, {"status": "success", "action": "right_click", "index": index,
+                                                 "element_name": element_info.get('name', 'Unknown')}, 1.0)
             
             # Check if element is hidden (not clickable)
             visibility = element_info.get('visibility', 'full')
@@ -2782,7 +2949,9 @@ class ControllerService:
                 rel_y = max(0, min(rel_y, elem_height - 1))
                 
                 # Use pywinauto's native right-click with relative coords (fetches live position internally)
-                element.right_click_input(coords=(rel_x, rel_y))
+                watch = self._watch("right_click", index)
+                with self._no_rest(watch):
+                    element.right_click_input(coords=(rel_x, rel_y))
                 
                 logger.info(f"Right-clicked element {index} at relative coords ({rel_x}, {rel_y})")
                 
@@ -2811,15 +2980,12 @@ class ControllerService:
                 else:
                     raise click_error
             
-            # Wait 1 second after right-click to let context menu appear
-            time.sleep(1.0)
-            
-            return {
+            return self.observer.end(watch, {
                 "status": "success",
                 "action": "right_click", 
                 "index": index,
                 "element_name": element_info.get('name', 'Unknown')
-            }
+            }, 1.0)
             
         except Exception as e:
             logger.error(f"Error right-clicking element {index}: {str(e)}")
@@ -2866,7 +3032,11 @@ class ControllerService:
             
             # Move mouse to the element
             self._move_mouse_smoothly(center_x, center_y)
-            time.sleep(0.1)
+            watch = None
+            if direction.lower() in ("up", "down", "left", "right"):
+                watch = self._watch("scroll", index, scroll=direction.lower(), point=(center_x, center_y))
+            pace = 0.05 if watch is None else 0.01
+            time.sleep(2 * pace)
             
             # Perform scroll based on direction
             scroll_amount = 3  # Number of scroll clicks
@@ -2874,23 +3044,23 @@ class ControllerService:
             if direction.lower() == "up":
                 # Scroll up (positive scroll)
                 for _ in range(scroll_amount):
-                    pyautogui.scroll(120, x=center_x, y=center_y)
-                    time.sleep(0.05)
+                    native_input.scroll(1, center_x, center_y)
+                    time.sleep(pace)
             elif direction.lower() == "down":
                 # Scroll down (negative scroll)
                 for _ in range(scroll_amount):
-                    pyautogui.scroll(-120, x=center_x, y=center_y)
-                    time.sleep(0.05)
+                    native_input.scroll(-1, center_x, center_y)
+                    time.sleep(pace)
             elif direction.lower() == "left":
                 # Scroll left (using horizontal scroll if supported)
                 for _ in range(scroll_amount):
-                    pyautogui.hscroll(-120, x=center_x, y=center_y)
-                    time.sleep(0.05)
+                    native_input.scroll(-1, center_x, center_y, horizontal=True)
+                    time.sleep(pace)
             elif direction.lower() == "right":
                 # Scroll right (using horizontal scroll if supported)
                 for _ in range(scroll_amount):
-                    pyautogui.hscroll(120, x=center_x, y=center_y)
-                    time.sleep(0.05)
+                    native_input.scroll(1, center_x, center_y, horizontal=True)
+                    time.sleep(pace)
             else:
                 return {
                     "status": "error",
@@ -2901,16 +3071,13 @@ class ControllerService:
             
             logger.info(f"Scrolled element {index} {direction} at position ({center_x}, {center_y})")
             
-            # Wait briefly for UI to update
-            time.sleep(0.5)
-            
-            return {
+            return self.observer.end(watch, {
                 "status": "success",
                 "action": "scroll",
                 "index": index,
                 "direction": direction,
                 "element_name": element_info.get('name', 'Unknown')
-            }
+            }, 0.5)
             
         except Exception as e:
             logger.error(f"Error scrolling element {index}: {str(e)}")
@@ -2938,26 +3105,18 @@ class ControllerService:
             self._move_mouse_smoothly(start_x, start_y)
             time.sleep(0.1)
             
-            # Mouse down at start
-            pyautogui.mouseDown(x=start_x, y=start_y)
-            time.sleep(0.05)
-            
-            # Drag to end position (smooth movement)
-            pyautogui.moveTo(end_x, end_y, duration=0.3)
-            time.sleep(0.05)
-            
-            # Mouse up at end
-            pyautogui.mouseUp(x=end_x, y=end_y)
-            time.sleep(0.1)
+            # Press there, move to the end in small steps, let go
+            watch = self._watch("drag", point=(start_x, start_y), start=(start_x, start_y), end=(end_x, end_y))
+            native_input.drag((start_x, start_y), (end_x, end_y))
             
             logger.info(f"Dragged from ({start_x}, {start_y}) to ({end_x}, {end_y})")
             
-            return {
+            return self.observer.end(watch, {
                 "status": "success",
                 "action": "drag",
                 "start": (start_x, start_y),
                 "end": (end_x, end_y)
-            }
+            }, 0.1)
             
         except Exception as e:
             logger.error(f"Error dragging: {str(e)}")
@@ -2995,7 +3154,25 @@ class ControllerService:
             if screen.parked_left(parked):      # it has closed, though Windows may keep its window
                 return {"status": "error", "action": "switch_app", "id": app_id,
                         "message": f"App [{app_id}] of <switch_app> has been closed."}
-        result = switch_app(app_id, self.agent_screen)
+        watch = None
+        if not self.agent_screen:
+            from ..tree.element import UIElementScanner
+            try:
+                hwnd = UIElementScanner._switch_ids.get(int(app_id))
+            except (TypeError, ValueError):
+                hwnd = None
+            watch = self._watch("switch", hwnd=hwnd) if hwnd else None
+        if watch is not None:
+            os.environ["AUTOCUA_SWITCH_SETTLE"] = "0"       # read by the tool: it does not rest by itself, this once
+        try:
+            result = switch_app(app_id, self.agent_screen)
+        finally:
+            os.environ.pop("AUTOCUA_SWITCH_SETTLE", None)
+        if watch is not None and result.get("status") == "success":
+            said = result.get("message")
+            result = self.observer.end(watch, result, 0)
+            if result["verification"] == "verified":
+                result["message"] = said
         if self.agent_screen and result.get("status") == "success":
             screen.parked_show(None)
         return result
@@ -3080,12 +3257,16 @@ class ControllerService:
             done = self._click_on_agent_screen(index, value=value)
             if done.get("status") != "success":
                 return {**done, "action": "input"}
-            return {**done, "action": "input", "value": value, "message": "verify yourself using Raw Vision"}
+            verdict = self._read_back_on_agent_screen(index, value)
+            return {**done, "action": "input", "value": value, "verification": verdict.status,
+                    "message": _input_message(verdict)}
         clicked = self._click_on_agent_screen(index)
         if clicked.get("status") != "success":
             return {**clicked, "action": "input"}
         rect = self.elements_mapping[index]['rect']
         x, y = (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
+
+        field = []                                  # the window the element is in, for reading it back
 
         def clear():
             # The keys go where the click went: the window with the keyboard focus must be the one a click at
@@ -3099,6 +3280,7 @@ class ControllerService:
                     found = _agent_screen_window_at(top, x, y, [])
                     if found:
                         target = found[0]
+                        field.append(top)
                         break
             if target is None or not (focus == target or _agent_screen_is_inside(focus, target)):
                 raise _NotDone(f"the click did not put the cursor in element {index}: nothing was deleted or typed")
@@ -3115,16 +3297,35 @@ class ControllerService:
             typed = self.typewrite(value)
             if typed.get("status") != "success":
                 return {**typed, "action": "input", "index": index}
-        logger.info(f"Agent screen: input of {len(value)} characters into element {index}")
+        verdict = self._read_back_on_agent_screen(index, value, field[0])
+        logger.info(f"Agent screen: input of {len(value)} characters into element {index}: {verdict.status}")
         return {"status": "success", "action": "input", "index": index, "value": value,
                 "element_name": self.elements_mapping[index].get('name', 'Unknown'),
-                "message": "verify yourself using Raw Vision"}
+                "verification": verdict.status, "message": _input_message(verdict)}
+
+    def _read_back_on_agent_screen(self, index, value, top=None):
+        """Whether element `index` holds `value` after input there: a Verdict. `top`: the window it is in on
+        the second desktop; an element of a parked Store app names its own. The input was sent by now, so
+        nothing here fails it: what cannot be read is "unknown"."""
+        info = self.elements_mapping[index]
+        rect, parked = info['rect'], info.get("parked")
+        x, y = (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
+        try:
+            if parked:
+                from ...agent_screen.windows.service import parked_shift
+                by_x, by_y = parked_shift(parked)       # its window is not where the picture shows it
+                x, y = x - by_x, y - by_y
+            return _on_second_desktop(lambda: _agent_screen_read_back(parked or top, x, y, value),
+                                      limit=5, parked=bool(parked))
+        except Exception as e:
+            logger.debug("Agent screen: the field could not be read back: %r", e)
+            return Verdict("unknown", f"could not observe: {e}")
 
     def typewrite(self, text):
         """
         Type text directly into currently focused location (no element targeting).
         UIPI-protected apps (e.g. Windows Security) route to kernel_input.py (kernel driver).
-        Normal apps use pyautogui; falls back to kernel driver on failure.
+        Normal apps use SendInput; falls back to kernel driver on failure.
         
         Args:
             text (str): The text to type
@@ -3161,33 +3362,32 @@ class ControllerService:
             logger.info(f"App '{self.application_name}' is UIPI-protected, routing to kernel typewrite")
             return kernel_typewrite(text, stop_event=self.stop_event)
 
+        typed = 0
         try:
             # Multi-line: paste verbatim so auto-indenting editors don't compound
             # the indentation (see _paste_text). Replaces any active selection,
             # which is exactly what the line-edit workflow expects.
+            watch = self._watch("typed", keys=text)
             if '\n' in text:
                 if self.stop_event and self.stop_event.is_set():
                     logger.info("typewrite (paste) interrupted by stop_event")
                     return {"status": "stopped", "action": "typewrite", "message": "Stopped by user"}
-                self._paste_text(text)
+                self._paste_text(text, landed=watch.there if watch else None)
             else:
                 # Type character by character so we can check stop_event
                 for char in text:
                     if self.stop_event and self.stop_event.is_set():
-                        logger.info("typewrite (pyautogui) interrupted by stop_event")
+                        logger.info("typewrite (SendInput) interrupted by stop_event")
                         return {"status": "stopped", "action": "typewrite", "message": "Stopped by user"}
-                    pyautogui.write(char, interval=0.04)
-            time.sleep(0.22)
-            
+                    native_input.type_char(char)
+                    typed += 1
+                    time.sleep(TYPE_PACE)
             logger.info(f"Canvas input: typed '{text}' ({len(text)} chars)")
-            
-            return {
-                "status": "success",
-                "action": "typewrite",
-                "text": text,
-                "message": "verify yourself using visual"
-            }
-            
         except Exception as e:
-            logger.warning(f"pyautogui typewrite failed: {e}, falling back to kernel driver")
-            return kernel_typewrite(text)
+            logger.warning(f"SendInput typewrite failed: {e}, falling back to kernel driver")
+            return kernel_typewrite(text[typed:])       # what is in already is not typed twice
+        # Outside the try: what goes wrong while watching must not type the text a second time.
+        result = {"status": "success", "action": "typewrite", "text": text}
+        if watch is None:
+            result["message"] = "verify yourself using visual"
+        return self.observer.end(watch, result, 0.22)

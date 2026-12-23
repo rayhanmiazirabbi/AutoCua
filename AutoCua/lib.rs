@@ -1957,6 +1957,12 @@ pub mod windows {
             }
         }
     }
+    /// The desktop engine's screen capture: DXGI, Windows Graphics Capture and
+    /// GDI (windows/engine/capture.py calls it). Windows only.
+    #[cfg(windows)]
+    pub mod engine {
+        pub mod capture;
+    }
     /// Every tool the computer-use agent can call on Windows, and its
     /// LLMManager.
     pub mod tool_registry {
@@ -1993,6 +1999,13 @@ pub mod windows {
             {
                 modules.set_item(format!("{NATIVE}.controller.{name}"), module)?;
             }
+            let capture = PyModule::new(py, &format!("{NATIVE}.engine.capture"))?;
+            engine::capture::register(&capture)?;
+            let engine = PyModule::new(py, &format!("{NATIVE}.engine"))?;
+            engine.add("capture", &capture)?;
+            m.add("engine", &engine)?;
+            modules.set_item(format!("{NATIVE}.engine"), &engine)?;
+            modules.set_item(format!("{NATIVE}.engine.capture"), &capture)?;
         }
         Ok(())
     }

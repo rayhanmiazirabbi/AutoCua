@@ -1,0 +1,38 @@
+{
+ "rounds": 57,
+ "full": {
+  "rounds": 4,
+  "p50_ms": 218.7,
+  "max_ms": 284.3,
+  "full_p50_ms": 221.2,
+  "compared": 4,
+  "different": 0,
+  "text_words_different_p50": 0,
+  "text_words_moving_p50": 0
+ },
+ "part": {
+  "rounds": 53,
+  "p50_ms": 62.8,
+  "max_ms": 100.0,
+  "full_p50_ms": 210.6,
+  "compared": 53,
+  "different": 0,
+  "text_words_different_p50": 0,
+  "text_words_moving_p50": 0
+ },
+ "same": {
+  "rounds": 0,
+  "p50_ms": null,
+  "max_ms": null,
+  "full_p50_ms": null,
+  "compared": 0,
+  "different": 0,
+  "text_words_different_p50": null,
+  "text_words_moving_p50": null
+ },
+ "why_full": {
+  "nothing kept": 1,
+  "read a second time": 1,
+  "age": 2
+ }
+}

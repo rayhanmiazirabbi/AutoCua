@@ -47,7 +47,7 @@
 
 #![allow(non_snake_case)] // the file keeps the name it has had from the start
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Read;
@@ -92,6 +92,10 @@ const SMTO_ABORTIFHUNG: u32 = 0x0002;
 const STILL_ACTIVE: u32 = 259;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
 const JOB_EXTENDED_LIMITS: i32 = 9;
+const JOB_PROCESS_IDS: i32 = 3;
+const TH32CS_SNAPPROCESS: u32 = 0x0002;
+const DESKTOP_READOBJECTS: u32 = 0x0001;
+const DESKTOP_ENUMERATE: u32 = 0x0040;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const PROCESS_SET_QUOTA: u32 = 0x0100;
 const PROCESS_TERMINATE: u32 = 0x0001;
@@ -225,6 +229,22 @@ struct JobExtendedLimits {
     peak_job_memory_used: usize,
 }
 
+/// PROCESSENTRY32W.
+#[repr(C)]
+#[allow(dead_code)]
+struct ProcessEntry {
+    size: u32,
+    usage: u32,
+    pid: u32,
+    heap: usize,
+    module: u32,
+    threads: u32,
+    parent: u32,
+    priority: i32,
+    flags: u32,
+    file: [u16; 260],
+}
+
 /// WNDCLASSEXW.
 #[repr(C)]
 #[allow(dead_code)]
@@ -274,6 +294,7 @@ extern "system" {
     fn OpenDesktopW(name: *const u16, flags: u32, inherit: i32, access: u32) -> Handle;
     fn CloseDesktop(desk: Handle) -> i32;
     fn SetThreadDesktop(desk: Handle) -> i32;
+    fn EnumDesktopWindows(desk: Handle, each: unsafe extern "system" fn(Handle, isize) -> i32, data: isize) -> i32;
     fn GetTopWindow(hwnd: Handle) -> Handle;
     fn GetWindow(hwnd: Handle, which: u32) -> Handle;
     fn FindWindowExW(parent: Handle, after: Handle, class: *const u16, title: *const u16) -> Handle;
@@ -345,10 +366,17 @@ extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
     fn GetCurrentProcess() -> Handle;
+    fn GetSystemTimeAsFileTime(time: *mut u64);
+    fn GetProcessTimes(process: Handle, created: *mut u64, exited: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     fn CreatePipe(read: *mut Handle, write: *mut Handle, security: *mut c_void, size: u32) -> i32;
     fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
     fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
     fn TerminateProcess(process: Handle, code: u32) -> i32;
+    fn QueryInformationJobObject(job: Handle, class: i32, info: *mut c_void, len: u32, got: *mut u32) -> i32;
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+    fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+    fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+    fn GetProcessId(process: Handle) -> u32;
     fn IsProcessInJob(process: Handle, job: Handle, result: *mut i32) -> i32;
     fn GetPackageFullName(process: Handle, length: *mut u32, name: *mut u16) -> i32;
     fn GetModuleHandleW(name: *const u16) -> Handle;
@@ -403,15 +431,235 @@ unsafe fn open_desktop(name: &str) -> Res<Handle> {
 /// (closed, Ctrl+C, a crash): nothing keeps running unseen.
 unsafe fn kill_on_close_job() -> Res<Handle> {
     let job = CreateJobObjectW(null_mut(), null());
-    let mut info: JobExtendedLimits = zeroed();
-    info.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if job.is_null()
-        || SetInformationJobObject(job, JOB_EXTENDED_LIMITS, &mut info as *mut JobExtendedLimits as *mut c_void,
-                                   size_of::<JobExtendedLimits>() as u32) == 0
-    {
+    if job.is_null() || !ends_with_app(job, true) {
         return Err(last_error("could not make the job that ends the apps"));
     }
     Ok(job)
+}
+
+/// Whether the programs in a job end when its handle closes.
+unsafe fn ends_with_app(job: Handle, on: bool) -> bool {
+    let mut info: JobExtendedLimits = zeroed();
+    info.basic.limit_flags = if on { JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE } else { 0 };
+    SetInformationJobObject(job, JOB_EXTENDED_LIMITS, &mut info as *mut JobExtendedLimits as *mut c_void,
+                            size_of::<JobExtendedLimits>() as u32) != 0
+}
+
+// ---------------------------------------------------------------- whose a program is
+
+/// The processes the Agent screen started itself: (id, when it began). An id
+/// alone can be another program's by now.
+static LAUNCHED: Mutex<Vec<(u32, u64)>> = Mutex::new(Vec::new());
+
+unsafe fn began(process: Handle) -> u64 {
+    let (mut created, mut exited, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
+    if GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) == 0 { 0 } else { created }
+}
+
+/// Every process's parent, by id.
+unsafe fn parents() -> HashMap<u32, u32> {
+    let mut found = HashMap::new();
+    let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if snapshot as isize == -1 {
+        return found;
+    }
+    let mut entry: ProcessEntry = zeroed();
+    entry.size = size_of::<ProcessEntry>() as u32;
+    let mut more = Process32FirstW(snapshot, &mut entry);
+    while more != 0 {
+        found.insert(entry.pid, entry.parent);
+        more = Process32NextW(snapshot, &mut entry);
+    }
+    CloseHandle(snapshot);
+    found
+}
+
+/// Whether a process was started from the Agent screen: a process it launched,
+/// or one in its job, is its parent, or its parent's. A window here is not
+/// enough: a one-copy app the user opened can be asked for one. A parent
+/// younger than its child is another program with a used id.
+unsafe fn started_here(pid: u32, process: Handle, job: Handle) -> bool {
+    let parents = parents();
+    let launched = LAUNCHED.lock().unwrap().clone();
+    let (mut child, mut child_began) = (pid, began(process));
+    for _ in 0..32 {
+        let Some(&parent) = parents.get(&child) else { return false };
+        if launched.iter().any(|&(id, when)| id == parent && when <= child_began) {
+            return true; // it may have ended since
+        }
+        let up = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, parent);
+        if up.is_null() {
+            return false;
+        }
+        let (when, mut inside) = (began(up), 0i32);
+        let known = IsProcessInJob(up, job, &mut inside) != 0;
+        CloseHandle(up);
+        if when == 0 || when > child_began {
+            return false;
+        }
+        if known && inside != 0 {
+            return true;
+        }
+        (child, child_began) = (parent, when);
+    }
+    false
+}
+
+unsafe extern "system" fn note_owner(hwnd: Handle, owners: isize) -> i32 {
+    if IsWindowVisible(hwnd) != 0 {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        (*(owners as *mut HashSet<u32>)).insert(pid);
+    }
+    1
+}
+
+/// The processes with a window on show (minimized ones too) on the user's own
+/// desktop, and all they started: a browser's pages are programs of their own.
+/// The app itself is none of them, or all it launched here would be the user's.
+/// None when that desktop cannot be looked at.
+unsafe fn on_users_desktop() -> Option<HashSet<u32>> {
+    let name = wide("Default");
+    let desk = OpenDesktopW(name.as_ptr(), 0, 0, DESKTOP_READOBJECTS | DESKTOP_ENUMERATE);
+    if desk.is_null() {
+        return None;
+    }
+    let mut owners: HashSet<u32> = HashSet::new();
+    let looked = EnumDesktopWindows(desk, note_owner, &mut owners as *mut HashSet<u32> as isize) != 0;
+    CloseDesktop(desk);
+    if !looked {
+        return None;
+    }
+    let me = std::process::id();
+    owners.remove(&me);
+    let parents = parents();
+    loop {
+        let more: Vec<u32> = parents.iter().filter(|&(pid, parent)| owners.contains(parent) && !owners.contains(pid) && *pid != me)
+            .map(|(&pid, _)| pid).collect();
+        if more.is_empty() {
+            return Some(owners);
+        }
+        owners.extend(more);
+    }
+}
+
+/// `users` with the programs of a job that started one of them: some end what
+/// they started when they are ended (Python's launcher in a virtual
+/// environment does). Not the second desktop's own Explorer.
+unsafe fn with_starters(mut users: HashSet<u32>, job: Handle) -> HashSet<u32> {
+    let (parents, inside) = (parents(), members(job));
+    let explorer = EXPLORER.load(Ordering::SeqCst) as u32;
+    for pid in inside.iter().copied().filter(|pid| users.contains(pid)).collect::<Vec<u32>>() {
+        let mut child = pid;
+        while let Some(&parent) = parents.get(&child) {
+            if parent == explorer || !inside.contains(&parent) || !users.insert(parent) {
+                break;
+            }
+            child = parent;
+        }
+    }
+    users
+}
+
+/// The second desktop's own Explorer.
+static EXPLORER: AtomicUsize = AtomicUsize::new(0);
+
+/// The processes in a job.
+unsafe fn members(job: Handle) -> Vec<u32> {
+    // JOBOBJECT_BASIC_PROCESS_ID_LIST: two counts, then the ids.
+    let mut list = vec![0usize; 4097];
+    let size = (list.len() * size_of::<usize>()) as u32;
+    if QueryInformationJobObject(job, JOB_PROCESS_IDS, list.as_mut_ptr() as *mut c_void, size, null_mut()) == 0 {
+        return Vec::new();
+    }
+    let count = (list[0] >> 32).min(4096);
+    list[1..=count].iter().map(|&pid| pid as u32).collect()
+}
+
+/// Every job of the Agent screen: the main one, and those of single Store apps.
+fn all_jobs(job: Handle) -> Vec<Handle> {
+    std::iter::once(job).chain(EXTRA_JOBS.lock().unwrap().iter().map(|&extra| extra as Handle)).collect()
+}
+
+/// While a program in a job here also has a window on the user's desktop, that
+/// job does not end its programs when the app is ended by force: no work of the
+/// user's goes with it. (A stop ends them one by one, see end_job.)
+unsafe fn guard_users_programs(job: Handle, guarded: &mut HashSet<usize>) {
+    let Some(users) = on_users_desktop() else { return };
+    for each in all_jobs(job) {
+        let theirs = members(each).iter().any(|pid| users.contains(pid));
+        if theirs != guarded.contains(&(each as usize)) && ends_with_app(each, !theirs) {
+            if theirs { guarded.insert(each as usize) } else { guarded.remove(&(each as usize)) };
+        }
+    }
+}
+
+/// End the programs in a job and close it, all but those with a window on the
+/// user's own desktop, which are given back.
+unsafe fn end_job(job: Handle, close: bool) -> Vec<u32> {
+    let mut left = Vec::new();
+    match on_users_desktop() {
+        // Nobody can be told apart: none is ended, and none ends with the handle.
+        None => {
+            left = members(job);
+            ends_with_app(job, left.is_empty());
+        }
+        Some(users) => {
+            let users = with_starters(users, job);
+            left.extend(members(job).into_iter().filter(|pid| users.contains(pid)));
+            if left.is_empty() {
+                TerminateJobObject(job, 0);
+            } else {
+                ends_with_app(job, false);
+                for _ in 0..5 {     // one may start another meanwhile
+                    let ending: Vec<u32> = members(job).into_iter().filter(|pid| !users.contains(pid)).collect();
+                    if ending.is_empty() {
+                        break;
+                    }
+                    for pid in ending {
+                        let process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                        let mut inside = 0i32;
+                        if !process.is_null() {
+                            if IsProcessInJob(process, job, &mut inside) != 0 && inside != 0 {
+                                TerminateProcess(process, 0);
+                            }
+                            CloseHandle(process);
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+    }
+    if close {
+        CloseHandle(job);
+    }
+    left
+}
+
+/// Ask the windows on a second desktop to close, as their Close button does,
+/// that belong to a program no job here ends: one of the user's that showed a
+/// window here too. Its windows on their own desktop are not touched.
+unsafe fn close_others_windows(desk: usize, job: usize) {
+    let jobs: Vec<usize> = all_jobs(job as Handle).into_iter().map(|each| each as usize).collect();
+    let closing = thread::spawn(move || unsafe {
+        if SetThreadDesktop(desk as Handle) == 0 {
+            return;
+        }
+        let Some(users) = on_users_desktop() else { return };
+        for hwnd in visible_windows() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd as Handle, &mut pid);
+            if pid == std::process::id() || !is_app_window(hwnd as Handle) {
+                continue;
+            }
+            let ends = !users.contains(&pid) && jobs.iter().any(|&each| members(each as Handle).contains(&pid));
+            if !ends {
+                PostMessageW(hwnd as Handle, WM_CLOSE, 0, 0);
+            }
+        }
+    });
+    let _ = closing.join();
 }
 
 /// The environment Explorer gives a program, not the app's own. An app
@@ -438,6 +686,7 @@ static EXTRA_JOBS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// way, and only that app. Without one, Paint and ChatGPT stayed running on
 /// the second desktop after the Agent screen had gone (seen).
 unsafe fn put_in_job(job: Handle, process: Handle, what: &str) {
+    LAUNCHED.lock().unwrap().push((GetProcessId(process), began(process)));
     if AssignProcessToJobObject(job, process) == 0 {
         let own = kill_on_close_job().unwrap_or(null_mut());
         if !own.is_null() && AssignProcessToJobObject(own, process) != 0 {
@@ -800,17 +1049,26 @@ unsafe fn is_app_window(hwnd: Handle) -> bool {
 
 // ---------------------------------------------------------------- the device: the app's agent works here
 
+/// Whether a process began after `since` (a FILETIME). One that ran before the
+/// Agent screen did is the user's, though it may show a window here (a one-copy
+/// app can): it goes in no job, so stopping the Agent screen leaves it running.
+/// One whose times cannot be read is left alone too.
+unsafe fn started_after(process: Handle, since: u64) -> bool {
+    began(process) > since
+}
+
 /// A Store app the shell starts here is started by Windows outside the
 /// Agent screen's job, though as the shell's own child and on this desktop
 /// (measured with Paint: it stayed after the Agent screen had gone). So each Store
 /// app with a window on the second desktop that is in no job of the Agent screen
-/// is put in one (put_in_job): device_loop looks at least once a second and
+/// is put in one (put_in_job), when it was started from here (started_here) and
+/// has no window on the user's desktop: device_loop looks at least once a second and
 /// before each request. Only Store apps are looked at. `looked`: the
 /// processes with a window here at the last look; each new one is looked at
 /// once. The app's own process is passed over: push_screen's button is a
 /// window of it here, and from inside this job the guard that brings the
 /// user's screen back would be ended with the app.
-unsafe fn keep_in_jobs(job: Handle, looked: &mut HashSet<u32>) {
+unsafe fn keep_in_jobs(job: Handle, since: u64, looked: &mut HashSet<u32>) {
     let mut now = HashSet::new();
     let mut hwnd = GetTopWindow(null_mut());
     for _ in 0..5000 {
@@ -823,7 +1081,10 @@ unsafe fn keep_in_jobs(job: Handle, looked: &mut HashSet<u32>) {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
             if !process.is_null() {
                 let (mut length, mut inside) = (0u32, 0i32);
-                if GetPackageFullName(process, &mut length, null_mut()) == ERROR_INSUFFICIENT_BUFFER
+                if started_after(process, since)
+                    && !on_users_desktop().is_none_or(|users| users.contains(&pid))
+                    && started_here(pid, process, job)
+                    && GetPackageFullName(process, &mut length, null_mut()) == ERROR_INSUFFICIENT_BUFFER
                     && IsProcessInJob(process, job, &mut inside) != 0
                     && inside == 0
                 {
@@ -926,8 +1187,15 @@ unsafe fn device_loop(desk: usize, job: usize, asked: Receiver<(Ask, Sender<Repl
         return;
     }
     let mut looked = HashSet::new();
+    let mut since = 0u64;
+    GetSystemTimeAsFileTime(&mut since);
+    let (mut guarded, mut guarded_at) = (HashSet::new(), Instant::now());
     loop {
-        keep_in_jobs(job as Handle, &mut looked);
+        keep_in_jobs(job as Handle, since, &mut looked);
+        if guarded_at.elapsed() >= Duration::from_millis(900) {
+            guard_users_programs(job as Handle, &mut guarded);
+            guarded_at = Instant::now();
+        }
         hide_language_box();
         let (ask, tell) = match asked.recv_timeout(Duration::from_secs(1)) {
             Ok(next) => next,
@@ -953,7 +1221,9 @@ unsafe fn device_loop(desk: usize, job: usize, asked: Receiver<(Ask, Sender<Repl
 /// thread: Windows closes them with the app. The wallpaper goes after the
 /// apps: its thread has to leave the desktop too before that can be closed.
 /// Before the apps are ended, the folder windows are closed (close_folders).
-unsafe fn close_device(device: Device) {
+/// A program that also has a window on the user's own desktop is not ended
+/// (end_job): its windows here are asked to close. Gives the ids of those.
+unsafe fn close_device(device: Device) -> Vec<u32> {
     device.stopping.store(true, Ordering::SeqCst);
     drop(device.asks);
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -961,11 +1231,11 @@ unsafe fn close_device(device: Device) {
         thread::sleep(Duration::from_millis(20));
     }
     close_folders(device.desk, false);
-    for extra in EXTRA_JOBS.lock().unwrap().drain(..) {
-        TerminateJobObject(extra as Handle, 0);
-        CloseHandle(extra as Handle);
-    }
-    TerminateJobObject(device.job as Handle, 0);
+    close_others_windows(device.desk, device.job);
+    let extras: Vec<usize> = EXTRA_JOBS.lock().unwrap().drain(..).collect();
+    let mut left: Vec<u32> = extras.into_iter().flat_map(|extra| end_job(extra as Handle, true)).collect();
+    left.extend(end_job(device.job as Handle, false));
+    LAUNCHED.lock().unwrap().clear();
     let unpainted = match device.wallpaper {
         Some(painter) => end_wallpaper(painter),
         None => true,
@@ -977,6 +1247,7 @@ unsafe fn close_device(device: Device) {
             CloseDesktop(device.desk as Handle);
         }
     }
+    left
 }
 
 /// The second desktop, made on first use: the desktop, the job that ends its
@@ -1022,8 +1293,9 @@ unsafe fn start_device() -> Res<[i32; 4]> {
     };
     close_folders(on_desk, true); // of a run that was ended by force: they block those folders on the user's desktop
     let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    if let Err(e) = start_on_desktop(&format!("{windir}\\explorer.exe"), DESKTOP, job, None) {
-        eprintln!("Explorer did not start on the second desktop: {e}");
+    match start_on_desktop(&format!("{windir}\\explorer.exe"), DESKTOP, job, None) {
+        Ok(pid) => EXPLORER.store(pid as usize, Ordering::SeqCst),
+        Err(e) => eprintln!("Explorer did not start on the second desktop: {e}"),
     }
     *device = Some(Device { screen, ..up });
     Ok(screen)
@@ -1765,14 +2037,14 @@ fn running() -> bool {
 }
 
 #[pyfunction]
-#[doc = "End every app on the second desktop and let it go. Nothing to do when it is not up."]
-fn stop(py: Python<'_>) {
+#[doc = "End every app on the second desktop and let it go. Nothing to do when it is not up.\n\
+\n\
+Gives the process ids it left running: those with a window on the user's own desktop too."]
+fn stop(py: Python<'_>) -> Vec<u32> {
     py.detach(|| {
         let gone = DEVICE.lock().ok().and_then(|mut device| device.take());
-        if let Some(gone) = gone {
-            unsafe { close_device(gone) };
-        }
-    });
+        gone.map(|gone| unsafe { close_device(gone) }).unwrap_or_default()
+    })
 }
 
 /// Fills the agent_screen part of the module with the functions above.

@@ -1,0 +1,887 @@
+{
+ "measured": "2026-12-23",
+ "note": "ms, unless a name says otherwise. P99 of under 100 samples is their maximum, about.",
+ "actions": {
+  "fixed": {
+   "actions": 120,
+   "dispatch_to_first_visual_change_ms": {
+    "n": 0
+   },
+   "dispatch_to_verified_outcome_ms": {
+    "n": 0
+   },
+   "settling_ms": {
+    "n": 0
+   },
+   "action_call_ms": {
+    "n": 120,
+    "median": 1120.3,
+    "p95": 1140.4,
+    "p99": 1276.6
+   },
+   "action_to_next_scan_ms": {
+    "n": 120,
+    "median": 2120.7,
+    "p95": 2140.7,
+    "p99": 2276.9
+   },
+   "effect_there_ms (from the window's log)": {
+    "n": 105,
+    "median": 68.7,
+    "p95": 495.0,
+    "p99": 2222.8
+   },
+   "scan_after_ms": {
+    "n": 120,
+    "median": 240.3,
+    "p95": 335.4,
+    "p99": 352.8
+   },
+   "scan_after_partial_ms": {
+    "n": 100,
+    "median": 240.3,
+    "p95": 324.3,
+    "p99": 349.0
+   },
+   "cycle_ms": {
+    "n": 120,
+    "median": 2349.3,
+    "p95": 2476.9,
+    "p99": 2486.8
+   },
+   "false_completion: gone on before the effect was there": {
+    "of": 105,
+    "count": 5,
+    "rate": 0.0476
+   },
+   "false_completion: called verified without its effect": {
+    "of": 5,
+    "count": 0,
+    "rate": 0.0
+   },
+   "timeout: unverified though the effect came": {
+    "of": 5,
+    "count": 0,
+    "rate": 0.0
+   },
+   "honest_unverified": {
+    "of": 5,
+    "count": 0,
+    "rate": 0.0
+   },
+   "changed_after_it_was_called_done": {
+    "of": 120,
+    "count": 5,
+    "rate": 0.0417
+   },
+   "effect_happened": {
+    "of": 105,
+    "count": 105,
+    "rate": 1.0
+   }
+  },
+  "adaptive": {
+   "actions": 120,
+   "dispatch_to_first_visual_change_ms": {
+    "n": 116,
+    "median": 44.5,
+    "p95": 80.5,
+    "p99": 146.5
+   },
+   "dispatch_to_verified_outcome_ms": {
+    "n": 110,
+    "median": 84.9,
+    "p95": 499.2,
+    "p99": 2287.9
+   },
+   "settling_ms": {
+    "n": 110,
+    "median": 90.3,
+    "p95": 296.2,
+    "p99": 426.9
+   },
+   "action_call_ms": {
+    "n": 120,
+    "median": 228.5,
+    "p95": 1094.2,
+    "p99": 2685.5
+   },
+   "action_to_next_scan_ms": {
+    "n": 120,
+    "median": 228.5,
+    "p95": 1094.2,
+    "p99": 2685.5
+   },
+   "effect_there_ms (from the window's log)": {
+    "n": 105,
+    "median": 85.3,
+    "p95": 514.1,
+    "p99": 2256.8
+   },
+   "scan_after_ms": {
+    "n": 120,
+    "median": 252.1,
+    "p95": 364.0,
+    "p99": 387.2
+   },
+   "scan_after_partial_ms": {
+    "n": 100,
+    "median": 252.1,
+    "p95": 364.0,
+    "p99": 387.4
+   },
+   "cycle_ms": {
+    "n": 120,
+    "median": 520.8,
+    "p95": 1351.0,
+    "p99": 2934.2
+   },
+   "false_completion: gone on before the effect was there": {
+    "of": 105,
+    "count": 0,
+    "rate": 0.0
+   },
+   "false_completion: called verified without its effect": {
+    "of": 120,
+    "count": 0,
+    "rate": 0.0
+   },
+   "timeout: unverified though the effect came": {
+    "of": 120,
+    "count": 0,
+    "rate": 0.0
+   },
+   "honest_unverified": {
+    "of": 120,
+    "count": 10,
+    "rate": 0.0833
+   },
+   "changed_after_it_was_called_done": {
+    "of": 120,
+    "count": 0,
+    "rate": 0.0
+   },
+   "effect_happened": {
+    "of": 105,
+    "count": 105,
+    "rate": 1.0
+   }
+  }
+ },
+ "by_action_cycle_ms_median": {
+  "left_click Apply": {
+   "fixed": 2367.0,
+   "adaptive": 595.2
+  },
+  "left_click Slow save": {
+   "fixed": 2331.8,
+   "adaptive": 882.1
+  },
+  "left_click Agree": {
+   "fixed": 2317.3,
+   "adaptive": 416.5
+  },
+  "left_click Large": {
+   "fixed": 2320.1,
+   "adaptive": 378.7
+  },
+  "left_click Name field": {
+   "fixed": 2326.6,
+   "adaptive": 400.9
+  },
+  "typewrite hello": {
+   "fixed": 1485.9,
+   "adaptive": 366.3
+  },
+  "input Name field": {
+   "fixed": 2482.5,
+   "adaptive": 643.1
+  },
+  "hotkey tab": {
+   "fixed": 1304.3,
+   "adaptive": 417.7
+  },
+  "left_click Colour": {
+   "fixed": 2371.4,
+   "adaptive": 625.0
+  },
+  "hotkey esc": {
+   "fixed": 1241.9,
+   "adaptive": 401.2
+  },
+  "right_click Row 3": {
+   "fixed": 2388.4,
+   "adaptive": 646.3
+  },
+  "scroll Row 3": {
+   "fixed": 2033.0,
+   "adaptive": 621.3
+  },
+  "scroll Row 12": {
+   "fixed": 2022.2,
+   "adaptive": 453.4
+  },
+  "left_click Details": {
+   "fixed": 2296.1,
+   "adaptive": 452.9
+  },
+  "left_click Close it": {
+   "fixed": 2443.5,
+   "adaptive": 545.9
+  },
+  "left_click File": {
+   "fixed": 2447.9,
+   "adaptive": 720.4
+  },
+  "left_click Export": {
+   "fixed": 2360.1,
+   "adaptive": 425.7
+  },
+  "left_click Save file": {
+   "fixed": 2316.7,
+   "adaptive": 571.5
+  },
+  "left_click Play": {
+   "fixed": 2414.5,
+   "adaptive": 530.4
+  },
+  "left_click Nothing": {
+   "fixed": 2358.9,
+   "adaptive": 1342.3
+  },
+  "left_click Very slow": {
+   "fixed": 2389.7,
+   "adaptive": 2691.9
+  },
+  "left_click Small": {
+   "fixed": 2428.7,
+   "adaptive": 379.7
+  }
+ },
+ "wrong_or_unverified": [
+  {
+   "mode": "fixed",
+   "action": "left_click Very slow",
+   "said": null,
+   "observed": null,
+   "ready_ms": 2115.1546,
+   "effect_ms": 2222.8141
+  },
+  {
+   "mode": "fixed",
+   "action": "left_click Very slow",
+   "said": null,
+   "observed": null,
+   "ready_ms": 2113.1429,
+   "effect_ms": 2226.5257
+  },
+  {
+   "mode": "fixed",
+   "action": "left_click Very slow",
+   "said": null,
+   "observed": null,
+   "ready_ms": 2116.523,
+   "effect_ms": 2222.2311
+  },
+  {
+   "mode": "fixed",
+   "action": "left_click Very slow",
+   "said": null,
+   "observed": null,
+   "ready_ms": 2114.7566,
+   "effect_ms": 2221.3711
+  },
+  {
+   "mode": "fixed",
+   "action": "left_click Very slow",
+   "said": null,
+   "observed": null,
+   "ready_ms": 2121.5695,
+   "effect_ms": 2220.1369
+  }
+ ],
+ "rests": {
+  "30": {
+   "actions": 48,
+   "dispatch_to_first_visual_change_ms": {
+    "n": 46,
+    "median": 44.0,
+    "p95": 110.3,
+    "p99": 150.3
+   },
+   "dispatch_to_verified_outcome_ms": {
+    "n": 44,
+    "median": 84.2,
+    "p95": 505.5,
+    "p99": 2263.8
+   },
+   "settling_ms": {
+    "n": 44,
+    "median": 70.4,
+    "p95": 208.3,
+    "p99": 228.7
+   },
+   "action_call_ms": {
+    "n": 48,
+    "median": 210.6,
+    "p95": 1067.4,
+    "p99": 2362.7
+   },
+   "action_to_next_scan_ms": {
+    "n": 48,
+    "median": 210.6,
+    "p95": 1067.4,
+    "p99": 2362.7
+   },
+   "effect_there_ms (from the window's log)": {
+    "n": 42,
+    "median": 90.3,
+    "p95": 514.8,
+    "p99": 2249.4
+   },
+   "scan_after_ms": {
+    "n": 48,
+    "median": 258.4,
+    "p95": 371.6,
+    "p99": 405.1
+   },
+   "scan_after_partial_ms": {
+    "n": 40,
+    "median": 258.4,
+    "p95": 355.4,
+    "p99": 408.0
+   },
+   "cycle_ms": {
+    "n": 48,
+    "median": 504.8,
+    "p95": 1338.7,
+    "p99": 2620.9
+   },
+   "false_completion: gone on before the effect was there": {
+    "of": 42,
+    "count": 0,
+    "rate": 0.0
+   },
+   "false_completion: called verified without its effect": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "timeout: unverified though the effect came": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "honest_unverified": {
+    "of": 48,
+    "count": 4,
+    "rate": 0.0833
+   },
+   "changed_after_it_was_called_done": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "effect_happened": {
+    "of": 42,
+    "count": 42,
+    "rate": 1.0
+   }
+  },
+  "50": {
+   "actions": 48,
+   "dispatch_to_first_visual_change_ms": {
+    "n": 47,
+    "median": 44.7,
+    "p95": 59.8,
+    "p99": 154.9
+   },
+   "dispatch_to_verified_outcome_ms": {
+    "n": 44,
+    "median": 95.9,
+    "p95": 499.9,
+    "p99": 2249.0
+   },
+   "settling_ms": {
+    "n": 44,
+    "median": 96.2,
+    "p95": 262.7,
+    "p99": 356.9
+   },
+   "action_call_ms": {
+    "n": 48,
+    "median": 249.3,
+    "p95": 1083.5,
+    "p99": 2359.6
+   },
+   "action_to_next_scan_ms": {
+    "n": 48,
+    "median": 249.3,
+    "p95": 1083.5,
+    "p99": 2359.6
+   },
+   "effect_there_ms (from the window's log)": {
+    "n": 42,
+    "median": 92.1,
+    "p95": 520.5,
+    "p99": 2235.0
+   },
+   "scan_after_ms": {
+    "n": 48,
+    "median": 263.6,
+    "p95": 348.5,
+    "p99": 386.0
+   },
+   "scan_after_partial_ms": {
+    "n": 40,
+    "median": 263.6,
+    "p95": 328.7,
+    "p99": 347.6
+   },
+   "cycle_ms": {
+    "n": 48,
+    "median": 574.9,
+    "p95": 1342.6,
+    "p99": 2622.9
+   },
+   "false_completion: gone on before the effect was there": {
+    "of": 42,
+    "count": 0,
+    "rate": 0.0
+   },
+   "false_completion: called verified without its effect": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "timeout: unverified though the effect came": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "honest_unverified": {
+    "of": 48,
+    "count": 4,
+    "rate": 0.0833
+   },
+   "changed_after_it_was_called_done": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "effect_happened": {
+    "of": 42,
+    "count": 42,
+    "rate": 1.0
+   }
+  },
+  "75": {
+   "actions": 48,
+   "dispatch_to_first_visual_change_ms": {
+    "n": 48,
+    "median": 38.3,
+    "p95": 53.1,
+    "p99": 67.3
+   },
+   "dispatch_to_verified_outcome_ms": {
+    "n": 44,
+    "median": 89.6,
+    "p95": 494.8,
+    "p99": 2287.3
+   },
+   "settling_ms": {
+    "n": 44,
+    "median": 128.1,
+    "p95": 338.5,
+    "p99": 456.3
+   },
+   "action_call_ms": {
+    "n": 48,
+    "median": 321.8,
+    "p95": 1062.7,
+    "p99": 2766.0
+   },
+   "action_to_next_scan_ms": {
+    "n": 48,
+    "median": 321.8,
+    "p95": 1062.7,
+    "p99": 2766.0
+   },
+   "effect_there_ms (from the window's log)": {
+    "n": 42,
+    "median": 88.4,
+    "p95": 512.4,
+    "p99": 2245.3
+   },
+   "scan_after_ms": {
+    "n": 48,
+    "median": 253.4,
+    "p95": 364.4,
+    "p99": 382.3
+   },
+   "scan_after_partial_ms": {
+    "n": 40,
+    "median": 253.4,
+    "p95": 358.6,
+    "p99": 383.4
+   },
+   "cycle_ms": {
+    "n": 48,
+    "median": 577.9,
+    "p95": 1312.8,
+    "p99": 3103.1
+   },
+   "false_completion: gone on before the effect was there": {
+    "of": 42,
+    "count": 0,
+    "rate": 0.0
+   },
+   "false_completion: called verified without its effect": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "timeout: unverified though the effect came": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "honest_unverified": {
+    "of": 48,
+    "count": 4,
+    "rate": 0.0833
+   },
+   "changed_after_it_was_called_done": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "effect_happened": {
+    "of": 42,
+    "count": 42,
+    "rate": 1.0
+   }
+  },
+  "100": {
+   "actions": 48,
+   "dispatch_to_first_visual_change_ms": {
+    "n": 48,
+    "median": 43.5,
+    "p95": 59.7,
+    "p99": 107.2
+   },
+   "dispatch_to_verified_outcome_ms": {
+    "n": 44,
+    "median": 97.2,
+    "p95": 483.0,
+    "p99": 2258.1
+   },
+   "settling_ms": {
+    "n": 44,
+    "median": 146.6,
+    "p95": 327.8,
+    "p99": 415.5
+   },
+   "action_call_ms": {
+    "n": 48,
+    "median": 313.1,
+    "p95": 1069.0,
+    "p99": 2703.3
+   },
+   "action_to_next_scan_ms": {
+    "n": 48,
+    "median": 313.1,
+    "p95": 1069.0,
+    "p99": 2703.3
+   },
+   "effect_there_ms (from the window's log)": {
+    "n": 42,
+    "median": 86.4,
+    "p95": 500.5,
+    "p99": 2248.7
+   },
+   "scan_after_ms": {
+    "n": 48,
+    "median": 265.4,
+    "p95": 342.9,
+    "p99": 358.9
+   },
+   "scan_after_partial_ms": {
+    "n": 40,
+    "median": 265.4,
+    "p95": 334.7,
+    "p99": 351.3
+   },
+   "cycle_ms": {
+    "n": 48,
+    "median": 594.2,
+    "p95": 1342.3,
+    "p99": 2971.2
+   },
+   "false_completion: gone on before the effect was there": {
+    "of": 42,
+    "count": 0,
+    "rate": 0.0
+   },
+   "false_completion: called verified without its effect": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "timeout: unverified though the effect came": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "honest_unverified": {
+    "of": 48,
+    "count": 4,
+    "rate": 0.0833
+   },
+   "changed_after_it_was_called_done": {
+    "of": 48,
+    "count": 0,
+    "rate": 0.0
+   },
+   "effect_happened": {
+    "of": 42,
+    "count": 42,
+    "rate": 1.0
+   }
+  }
+ },
+ "native": {
+  "fixed": {
+   "sessions": 4,
+   "task_success": {
+    "of": 4,
+    "count": 4,
+    "rate": 1.0
+   },
+   "looked_before_the_effect": 4,
+   "total_s": {
+    "n": 4,
+    "median": 27.9,
+    "p95": 28.1,
+    "p99": 28.2
+   },
+   "steps": {
+    "n": 4,
+    "median": 9.0,
+    "p95": 9.0,
+    "p99": 9.0
+   },
+   "without_the_model_s": {
+    "n": 4,
+    "median": 23.4,
+    "p95": 23.6,
+    "p99": 23.7
+   },
+   "model_ms": {
+    "n": 36,
+    "median": 500.4,
+    "p95": 500.7,
+    "p99": 500.9
+   },
+   "scan_ms": {
+    "n": 36,
+    "median": 271.5,
+    "p95": 1231.5,
+    "p99": 1264.4
+   },
+   "action_ms": {
+    "n": 36,
+    "median": 1120.6,
+    "p95": 1289.9,
+    "p99": 1296.8
+   },
+   "slept_s": {
+    "n": 4,
+    "median": 16.6,
+    "p95": 16.6,
+    "p99": 16.6
+   }
+  },
+  "adaptive": {
+   "sessions": 4,
+   "task_success": {
+    "of": 4,
+    "count": 4,
+    "rate": 1.0
+   },
+   "looked_before_the_effect": 0,
+   "total_s": {
+    "n": 4,
+    "median": 18.6,
+    "p95": 19.4,
+    "p99": 19.4
+   },
+   "steps": {
+    "n": 4,
+    "median": 9.0,
+    "p95": 9.0,
+    "p99": 9.0
+   },
+   "without_the_model_s": {
+    "n": 4,
+    "median": 14.1,
+    "p95": 14.9,
+    "p99": 14.9
+   },
+   "model_ms": {
+    "n": 36,
+    "median": 500.3,
+    "p95": 500.6,
+    "p99": 500.9
+   },
+   "scan_ms": {
+    "n": 36,
+    "median": 1106.0,
+    "p95": 1571.1,
+    "p99": 2304.3
+   },
+   "action_ms": {
+    "n": 36,
+    "median": 272.1,
+    "p95": 2459.4,
+    "p99": 2550.2
+   },
+   "slept_s": {
+    "n": 4,
+    "median": 1.8,
+    "p95": 1.8,
+    "p99": 1.8
+   }
+  }
+ },
+ "model": {
+  "fixed": {
+   "sessions": 5,
+   "task_success": {
+    "of": 5,
+    "count": 5,
+    "rate": 1.0
+   },
+   "looked_before_the_effect": 0,
+   "total_s": {
+    "n": 5,
+    "median": 25.5,
+    "p95": 26.0,
+    "p99": 26.0
+   },
+   "steps": {
+    "n": 5,
+    "median": 3.0,
+    "p95": 3.0,
+    "p99": 3.0
+   },
+   "without_the_model_s": {
+    "n": 5,
+    "median": 10.0,
+    "p95": 10.4,
+    "p99": 10.4
+   },
+   "model_ms": {
+    "n": 15,
+    "median": 5618.8,
+    "p95": 6320.4,
+    "p99": 6363.2
+   },
+   "scan_ms": {
+    "n": 15,
+    "median": 1143.4,
+    "p95": 1361.5,
+    "p99": 1558.9
+   },
+   "action_ms": {
+    "n": 15,
+    "median": 21.5,
+    "p95": 4764.0,
+    "p99": 4866.4
+   },
+   "slept_s": {
+    "n": 5,
+    "median": 6.5,
+    "p95": 6.5,
+    "p99": 6.5
+   }
+  },
+  "adaptive": {
+   "sessions": 5,
+   "task_success": {
+    "of": 5,
+    "count": 5,
+    "rate": 1.0
+   },
+   "looked_before_the_effect": 0,
+   "total_s": {
+    "n": 5,
+    "median": 21.1,
+    "p95": 22.4,
+    "p99": 22.5
+   },
+   "steps": {
+    "n": 5,
+    "median": 3.0,
+    "p95": 3.0,
+    "p99": 3.0
+   },
+   "without_the_model_s": {
+    "n": 5,
+    "median": 5.6,
+    "p95": 6.0,
+    "p99": 6.0
+   },
+   "model_ms": {
+    "n": 15,
+    "median": 5586.4,
+    "p95": 6259.0,
+    "p99": 6324.4
+   },
+   "scan_ms": {
+    "n": 15,
+    "median": 1019.0,
+    "p95": 1209.8,
+    "p99": 1219.4
+   },
+   "action_ms": {
+    "n": 14,
+    "median": 14.9,
+    "p95": 2653.8,
+    "p99": 2670.1
+   },
+   "slept_s": {
+    "n": 5,
+    "median": 1.1,
+    "p95": 1.2,
+    "p99": 1.2
+   }
+  }
+ },
+ "mcp_desktop_scan": {
+  "kept": {
+   "scan_ms": {
+    "n": 20,
+    "median": 26.549999999999997,
+    "max": 81.7
+   },
+   "call_ms": {
+    "n": 20,
+    "median": 67.9,
+    "max": 123.4
+   }
+  },
+  "full": {
+   "scan_ms": {
+    "n": 20,
+    "median": 191.35000000000002,
+    "max": 231.5
+   },
+   "call_ms": {
+    "n": 20,
+    "median": 236.14999999999998,
+    "max": 277.2
+   }
+  }
+ }
+}

@@ -450,8 +450,8 @@ export function ChatInput() {
                     {/* Fast / Quality flip: UI-ONLY toggle (future feature slot, nothing
                         wired behind it yet). Amber bolt = Fast, purple sparkles = Quality;
                         the white thumb spring-bounces across and a small label floats up
-                        above the pill on flip/hover. Defaults to Quality. */}
-                    <button className="fast-quality-toggle quality" id="fastQualityToggle" type="button" role="switch" aria-checked="true" aria-label="Fast / Quality mode">
+                        above the pill on flip/hover. Defaults to Fast. */}
+                    <button className="fast-quality-toggle" id="fastQualityToggle" type="button" role="switch" aria-checked="false" aria-label="Fast / Quality mode">
                         <span className="fq-label fq-label-fast" aria-hidden="true">Fast</span>
                         <span className="fq-label fq-label-quality" aria-hidden="true">Quality</span>
                         <span className="fq-thumb"></span>

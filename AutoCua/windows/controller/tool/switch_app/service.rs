@@ -167,7 +167,11 @@ fn switch_app<'py>(
     if !on_top {
         return reply(py, "error", app_id, Some(&title), format!("'{title}' did not come on top."));
     }
-    py.detach(|| thread::sleep(Duration::from_millis(500))); // it has drawn itself in front by the next look
+    // It has drawn itself in front by the next look. AUTOCUA_SWITCH_SETTLE=0: the caller watches for that itself
+    // (windows/engine/observe.py).
+    if std::env::var("AUTOCUA_SWITCH_SETTLE").map_or(true, |v| v != "0") {
+        py.detach(|| thread::sleep(Duration::from_millis(500)));
+    }
     m.getattr("logger")?.call_method1("info", (format!("switch_app: [{app_id}] '{title}' is on top"),))?;
     reply(py, "success", app_id, Some(&title), format!("'{title}' is on top now."))
 }
@@ -244,10 +248,9 @@ fn bring_to_front(hwnd: Hwnd) -> bool {
     !now.is_null() && now != hwnd && process_of(now) == process_of(hwnd)
 }
 
-/// Whether the window is in front, looked at a moment after the call before.
+/// Whether the window comes in front within a moment of the call before.
 fn reached(hwnd: Hwnd) -> bool {
-    thread::sleep(Duration::from_millis(150));
-    unsafe { GetForegroundWindow() == hwnd }
+    agent_screen_wait(0.15, || unsafe { GetForegroundWindow() == hwnd })
 }
 
 fn process_of(hwnd: Hwnd) -> u32 {

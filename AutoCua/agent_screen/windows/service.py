@@ -38,6 +38,8 @@ import psutil
 import win32api
 from PIL import Image, ImageChops, ImageFilter
 
+from ...windows.engine.monitors import clamp_to_area
+
 try:
     # The extension is already loaded and fresh: the app built and imported it
     # at its start (computer/__init__.py).
@@ -206,6 +208,49 @@ def _described(pid, program):
     except Exception:
         pass
     return os.path.splitext(os.path.basename(program))[0]
+
+
+def _keep_in_picture(area):
+    """Move back into the picture each app window that lies partly outside it (an app restores the place
+    it had on a screen that is larger, or another one). `area`: the picture's place, (left, top, width,
+    height). Maximized and minimized windows, and windows with no title bar (menus, tips), are left as
+    they are. Gives the windows moved. Run on a thread of its own, which joins the second desktop:
+    a window is moved only from its own desktop."""
+    moved = []
+
+    def work():
+        user32 = ctypes.WinDLL("user32", use_last_error=True)     # its own, for its own argtypes
+        user32.OpenDesktopW.restype = wintypes.HANDLE
+        user32.OpenDesktopW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        user32.SetThreadDesktop.argtypes = [wintypes.HANDLE]
+        user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+        desk = user32.OpenDesktopW(_DESKTOP, 0, False, 0x10000000)     # GENERIC_ALL
+        if not desk:
+            return
+        if not user32.SetThreadDesktop(desk):
+            user32.CloseDesktop(desk)
+            return
+        _user32.SetThreadDpiAwarenessContext(-4)
+        for hwnd in _windows_there(apps=True):
+            if (_user32.IsIconic(hwnd) or _user32.IsZoomed(hwnd)
+                    or _user32.GetWindowLongPtrW(hwnd, -16) & 0x00C00000 != 0x00C00000):     # WS_CAPTION
+                continue
+            box, drawn = _frame_boxes(hwnd)
+            seen = (drawn.left, drawn.top, drawn.right - drawn.left, drawn.bottom - drawn.top)
+            x, y, width, height = clamp_to_area(seen, area)
+            if (x, y, width, height) == seen:
+                continue
+            # The frame that is drawn goes there; the borders nobody sees stay around it.
+            _user32.SetWindowPos(hwnd, None, x - (drawn.left - box.left), y - (drawn.top - box.top),
+                                 width + (box.right - box.left) - seen[2],
+                                 height + (box.bottom - box.top) - seen[3], 0x4014)    # async, no order, not active
+            moved.append(hwnd)
+        # The thread ends here, and Windows lets go of its desktop with it.
+
+    thread = threading.Thread(target=work, name="autocua-keep-in-picture", daemon=True)
+    thread.start()
+    thread.join(2.0)
+    return moved
 
 
 # ---- Store apps that Windows opens only on the user's own desktop (Calculator, the Store, Settings)
@@ -1301,6 +1346,11 @@ class AgentScreen:
         app is in front here, that app's own (_parked_pixels)."""
         front = parked_front()
         shown = _parked_pixels(front) if front else None
+        if shown is None:
+            try:
+                _keep_in_picture((self.screen["x0"], self.screen["y0"], self.screen["width"], self.screen["height"]))
+            except Exception as e:           # the picture is taken all the same
+                logger.debug("Agent screen: windows could not be kept in the picture: %r", e)
         return shown if shown is not None else _ask(_desktop.shot)
 
     def _picture(self, taken):
@@ -1602,7 +1652,11 @@ def stop():
     until Explorer starts again. So the app calls this as it closes
     (ui/service.py), and Python does at its exit. The Store apps kept off your
     screen are the Agent screen's too, and are closed with it (parked_close):
-    all of them within two seconds, since the app is given five to close."""
+    all of them within two seconds, since the app is given five to close.
+
+    A program that also has a window on the user's own desktop is not ended, whoever started it: one copy of
+    an app can serve both, and the user's work in it would go too. Its windows here are asked to close.
+    Gives those, [{"pid", "name"}]."""
     global _one
     with _one_lock:
         _one = None
@@ -1611,7 +1665,16 @@ def stop():
             for app in list(_parked):
                 parked_close(app["hwnd"], until)
         finally:
-            _desktop.stop()
+            left = _desktop.stop() or ()        # None: a build from before it said
+    out = []
+    for pid in left:
+        try:
+            out.append({"pid": pid, "name": psutil.Process(pid).name()})
+        except psutil.Error:
+            pass                                # it has ended by itself since
+    if out:
+        logger.info("Agent screen: left running, for their windows on the user's desktop: %s", out)
+    return out
 
 
 atexit.register(stop)

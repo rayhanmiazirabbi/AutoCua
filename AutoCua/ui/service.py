@@ -2521,7 +2521,7 @@ def _start_agent_run(data, via=None, hooks=None):
         # agent; anything else = host desktop ──
         agent_mode = (data.get('mode') or 'computer').strip().lower()
         device_os = (data.get('os') or '').strip().lower()
-        speed = (data.get('speed') or 'quality').strip().lower()   # ⚡/✨ toggle
+        speed = (data.get('speed') or 'fast').strip().lower()   # ⚡/✨ toggle
         # Agent screen (the chat box's picker, strip_picker.js): Computer use works on
         # a second desktop of its own (AutoCua/agent_screen/windows) or, on a
         # Mac, on a display of its own (AutoCua/agent_screen/mac), so the
@@ -3102,7 +3102,7 @@ def start_run_from_telegram(task, provider, model, session_id=None, text_callbac
         # Always This PC (os "thispc"): the phone sub-agents are off.
         resp = _start_agent_run(
             {"provider": provider, "model": model, "task": task, "session_id": session_id or "new",
-             "mode": "computer", "os": "thispc", "speed": "quality"},
+             "mode": "computer", "os": "thispc", "speed": "fast"},
             via="telegram",
             hooks={"text": text_callback, "cli": cli_callback, "done": on_done})
     body, code = resp if isinstance(resp, tuple) else (resp, 200)

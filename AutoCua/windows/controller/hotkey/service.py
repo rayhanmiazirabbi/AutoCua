@@ -213,6 +213,9 @@ class HotkeyService:
     
     def __init__(self, stop_event=None):
         self.stop_event = stop_event
+        # The controller's (windows/controller/service.py): it watches what a shortcut does, by the elements of its
+        # last scan. None: a shortcut is sent and no more is said.
+        self.controller = None
         # True on the Agent screen (ControllerView.control): a shortcut is pressed
         # on the agent's own desktop, never on the user's keyboard.
         self.agent_screen = False
@@ -410,15 +413,19 @@ class HotkeyService:
                     "message": f"Maximum 3 keys allowed, got {len(keys)}"
                 }
             
+            watch = None
+            if self.controller is not None:
+                watch = self.controller._watch("hotkey", shortcut=normalized, keys="")
             keyboard.send(shortcut)
             
             logger.info(f"Sent shortcut: {shortcut}")
             
-            return {
+            result = {
                 "status": "success",
                 "action": "hotkey",
                 "shortcut": shortcut
             }
+            return self.controller.observer.end(watch, result, 0) if watch is not None else result
             
         except Exception as e:
             logger.error(f"Error sending shortcut {shortcut}: {str(e)}")
