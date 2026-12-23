@@ -4073,7 +4073,13 @@ class AgentScreenScanner(UIElementScanner):
         self._seen = set()          # the windows of the scan before (see _scan_agent_screen)
 
     def scan_elements(self):
-        """Read the second desktop: its windows and elements, then its picture."""
+        """Read the second desktop: its windows and elements, then its picture. While the user has it (they may
+        type a password there), the scan waits."""
+        from ...agent_screen.windows import turns
+        with turns.agent_acts():
+            self._scan_elements()
+
+    def _scan_elements(self):
         # {"windows": [...], "elements": [...]}, every box [left, top, right, bottom] in screen pixels.
         from ...agent_screen.windows.service import _keep_in_picture, parked_all, parked_front, parked_left
         parked = parked_front()     # a Store app kept off the user's screen is in front there: the scan is of it

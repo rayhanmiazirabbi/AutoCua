@@ -385,6 +385,9 @@ class ControllerView:
     @control.setter
     def control(self, value):
         self._control = 'agent_screen' if value == 'agent_screen' else 'full'
+        if self._control == 'agent_screen':
+            from ...agent_screen.windows import turns
+            self._looked = turns.visits()
         self.controller_service.agent_screen = self.hotkey_service.agent_screen = self._control == 'agent_screen'
         self.shell_service.sandbox = (_SecondDesktopShell(self._full_shell.get_cwd()) if self._control == 'agent_screen'
                                       else self._full_shell)
@@ -411,6 +414,7 @@ class ControllerView:
         goes to the Agent screen (service.py _agent_screen_push), where they work with their own mouse and
         keyboard till they press the button there, which brings their own screen back.
         No: nothing is done, and the agent is to recommend Full control."""
+        from ...agent_screen.windows import turns
         from ...agent_screen.windows.service import running
         from .service import _agent_screen_push, _agent_screen_push_way, _NotDone
 
@@ -440,8 +444,9 @@ class ControllerView:
             return refused("The user said No. End with `done`: tell them this cannot be done on the Agent screen, "
                            "and recommend Full control (their own screen) for it, to avoid mistakes.")
         try:
-            _agent_screen_push(app, self.stop_event)
-        except _NotDone as e:
+            with turns.user_works():
+                _agent_screen_push(app, self.stop_event)
+        except (_NotDone, turns.UserHasIt) as e:
             logger.warning(f"push_screen: not switched: {e}")
             return refused(f"The user said Yes, but their screen could not be put on the Agent screen: {e}. End with "
                            "`done`: tell them this cannot be done on the Agent screen, and recommend Full control "
@@ -959,12 +964,41 @@ class ControllerView:
             result = self._route_action(action_data)
         finally:
             self.controller_service.expected = {}
+            self._end_turn()
         if self._control != 'agent_screen' and observe.adaptive():
             results = result.get("results") or [result]
             if all("verification" in r or r.get("action") not in self._SCREEN_ACTIONS or r.get("status") == "error"
                    for r in results):
                 self.next_scan_wait = 0.0
         return result
+
+    # What acts on the Agent screen itself. The others may take long (a shell command, a question to the user), and
+    # the user can take the screen over meanwhile.
+    _TURNS = {"left_click", "right_click", "input", "typewrite", "hotkey", "switch_app"}
+    _turn = None                # the turn going on there (agent_screen/windows/turns.py)
+    _looked = 0                 # how often the user had handed the Agent screen back when the agent last looked at it
+
+    def _start_turn(self, kind):
+        """The agent's turn on the Agent screen, once the user does not have it. Gives a refusal, and no turn, when
+        they had it since the agent last looked: the action was chosen for a screen that may be another now."""
+        from ...agent_screen.windows import turns
+        turn = turns.agent_acts(self.stop_event)
+        try:
+            turn.__enter__()
+        except turns.UserHasIt:
+            return {"status": "stopped", "action": "stop", "message": "Stopped by user"}
+        self._turn = turn
+        if self._looked == turns.visits():
+            return None
+        self.set_elements({})           # the old [id]s mean nothing now
+        return {"status": "error", "action": kind, "message":
+                "Not done: the user took the Agent screen over, worked there themselves and handed it back. They may have "
+                "done this step or changed something. Look at the screen again (a new scan), then go on from what is there."}
+
+    def _end_turn(self):
+        turn, self._turn = self._turn, None
+        if turn is not None:
+            turn.__exit__(None, None, None)
 
     def _route_action(self, action_data):
         """
@@ -1033,6 +1067,9 @@ class ControllerView:
                 # typewrite, hotkey, switch_app) have their Agent screen branch where the tool is.
                 if self._control == 'agent_screen':
                     refused = self._not_on_agent_screen(action_item)
+                    self._end_turn()
+                    if not refused and action_type in self._TURNS:
+                        refused = self._start_turn(action_type)
                     if refused:
                         return refused
 
@@ -1722,4 +1759,7 @@ class ControllerView:
     
     def set_elements(self, elements_mapping, application_name=""):
         """Set the elements mapping in controller service"""
+        if self._control == 'agent_screen':
+            from ...agent_screen.windows import turns
+            self._looked = turns.visits()
         self.controller_service.set_elements(elements_mapping, application_name)

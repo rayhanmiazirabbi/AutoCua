@@ -39,6 +39,7 @@ import win32api
 from PIL import Image, ImageChops, ImageFilter
 
 from ...windows.engine.monitors import clamp_to_area
+from . import turns
 
 try:
     # The extension is already loaded and fresh: the app built and imported it
@@ -1346,7 +1347,7 @@ class AgentScreen:
         app is in front here, that app's own (_parked_pixels)."""
         front = parked_front()
         shown = _parked_pixels(front) if front else None
-        if shown is None:
+        if shown is None and not turns.user_there():     # the user moves the windows there as they like
             try:
                 _keep_in_picture((self.screen["x0"], self.screen["y0"], self.screen["width"], self.screen["height"]))
             except Exception as e:           # the picture is taken all the same
@@ -1367,7 +1368,8 @@ class AgentScreen:
     def launch(self, command, name=None):
         """Start a command line there: {"pid", "window", "exited"} (device_open in Win_CUA.rs). `name`, the
         app's name, goes in the list of what is open there (opened), with its program file: the command
-        line's first part, in quotes when it holds a space."""
+        line's first part, in quotes when it holds a space. It waits while the user has the Agent screen."""
+        turns.wait_for_user()
         started = json.loads(_ask(_desktop.launch, command))
         if name:
             program = command[1:command.find('"', 1)] if command.startswith('"') else command.split(" ")[0]
@@ -1382,7 +1384,8 @@ class AgentScreen:
         A Store app is the one kind of app that would still open on the user's screen. A desktop program
         among them, started by its AppID, is not run: the reply gives its program file, which opens it
         here. Any other is kept off their screen from the first moment and shown here (_StoreAppStarts);
-        store_came, asked after the command, says what came."""
+        store_came, asked after the command, says what came. While the user has the Agent screen, it waits."""
+        turns.wait_for_user()
         self._starts = None
         for family, app in _STORE_APP.findall(command):
             program = _store_program(family, app)
@@ -1505,7 +1508,23 @@ class AgentScreen:
 
     def film(self, edge):
         """The second desktop as a film, for the app's big live view: its
-        pictures as JPEG bytes, the newest right away and then each new one as
+        pictures (see `pictures`) as JPEG bytes."""
+        film = self.pictures(edge)
+        try:
+            for picture in film:
+                try:
+                    out = io.BytesIO()
+                    # Colour at full size: at half, JPEG's usual way, the mouse's thin line goes grey.
+                    picture.save(out, format="JPEG", quality=_FILM_QUALITY, subsampling=0)
+                except Exception:
+                    continue                 # a picture that could not be made: the next one is tried
+                yield out.getvalue()
+        finally:
+            film.close()
+
+    def pictures(self, edge):
+        """The film's pictures as RGB images (the viewer's, viewer.py, and
+        film's): the newest right away and then each new one as
         it comes, no wider or higher than `edge` pixels, the agent's mouse
         drawn into them. One that came while another was made is skipped, so
         the film never falls behind. It ends with the second desktop, or when
@@ -1544,10 +1563,7 @@ class AgentScreen:
                             self._draw_mouse(picture, at, zoom, glow, small.width / frame.width)
                         except Exception:
                             pass             # a mouse that cannot be drawn must not cost the film
-                        out = io.BytesIO()
-                        # Colour at full size: at half, JPEG's usual way, the mouse's thin line goes grey.
-                        picture.save(out, format="JPEG", quality=_FILM_QUALITY, subsampling=0)
-                        sent = out.getvalue()
+                        sent = picture
                 except Exception:
                     pass                     # a picture that could not be made: the next one is tried
                 drawn = (at, zoom, glow)
@@ -1634,6 +1650,12 @@ def agent_screen():
     with _one_lock:
         if _one is None or not _one.alive():
             _one = AgentScreen()
+            if os.environ.get("AUTOCUA_AGENT_SCREEN_VIEWER") == "1":
+                try:
+                    from . import viewer
+                    viewer.show()
+                except Exception as e:           # the Agent screen works the same unwatched
+                    logger.warning("Agent screen: no viewer: %r", e)
         return _one
 
 

@@ -23,6 +23,7 @@ from ..engine.target import what_changed
 from ..engine import observe
 from ..engine.capture import grab
 from ..engine.verify import Verdict, element_text, wait_for_text
+from ...agent_screen.windows.turns import user_there
 
 # Interception mouse constants for UIPI-protected windows
 # Note: Interception driver uses different constants than win32api
@@ -320,7 +321,10 @@ def _on_second_desktop(work, limit=30, parked=False):
     The tools of the Agent screen do their work there this way: the clicks and typed text (this file), the keys
     (hotkey/service.py) and the scan (AgentScreenScanner in windows/tree/element.py). With `parked`, the
     thread stays on the user's desktop: a Store app kept off the user's screen has its window there (the
-    parked apps of agent_screen/windows/service.py), and is worked in from there, in the same way."""
+    parked apps of agent_screen/windows/service.py), and is worked in from there, in the same way. Not while
+    the user has the Agent screen (agent_screen/windows/turns.py)."""
+    if user_there():
+        raise _NotDone("the user has taken the Agent screen over")
     desk = None if parked else _user32.OpenDesktopW(_AGENT_SCREEN_DESKTOP, 0, False, 0x10000000)
     if not desk and not parked:
         raise _NotDone("the second desktop is not there")
@@ -364,6 +368,8 @@ def _agent_screen_still_wanted():
     (_on_second_desktop). The model was told the click was not made, so it must not be made late."""
     if getattr(threading.current_thread(), "gave_up", False):
         raise _NotDone("this click was given up")
+    if user_there():
+        raise _NotDone("the user has taken the Agent screen over")
 
 
 def _agent_screen_post(hwnd, message, wparam=0, lparam=0):
