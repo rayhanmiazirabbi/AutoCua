@@ -1338,8 +1338,16 @@ class AgentScreen:
     def alive(self):
         return _desktop.running()
 
-    def shot(self):
-        """Its picture, as an RGB image."""
+    def shot(self, artwork=True):
+        """Its picture, as an RGB image. With `artwork`, Illustrator is first made to draw its document where a
+        picture can show it (_agent_screen_show_artwork in windows/controller/service.py). The film never asks for
+        that: it is a key press, and could come in the middle of what the agent does."""
+        if artwork and not parked_front():
+            try:
+                from ...windows.controller import service as desk
+                desk._on_second_desktop(desk._agent_screen_show_artwork)
+            except Exception as e:           # the picture is taken all the same
+                logger.warning("Agent screen: Illustrator's artwork may be missing from the picture: %r", e)
         return self._picture(self._taken())
 
     def _taken(self):

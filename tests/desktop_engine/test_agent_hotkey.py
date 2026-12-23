@@ -91,7 +91,7 @@ def illustrator(app, monkeypatch):
     monkeypatch.setattr(desk, "_agent_screen_class", lambda hwnd: app["kind"])
     monkeypatch.setattr(desk, "_agent_screen_wait", lambda seconds, met: met())
     monkeypatch.setattr(desk, "_agent_screen_read_out", lambda *_: True)
-    monkeypatch.setattr(desk, "_agent_screen_stays", set())
+    monkeypatch.setattr(desk, "_agent_screen_stays", {})
 
     def press(keys):
         app["pressed"].append((app["focus"], keys[-1]))
@@ -109,12 +109,37 @@ def test_artwork_is_shown_once_and_the_keyboard_goes_back(illustrator):
     assert desk._agent_screen_show_artwork() is False and len(illustrator["pressed"]) == 1
 
 
-def test_a_document_that_does_not_change_is_not_pressed_again(illustrator):
+def test_a_press_lost_while_illustrator_starts_is_made_again_later(illustrator, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(desk.time, "monotonic", lambda: now[0])
     illustrator["works"] = False
     assert desk._agent_screen_show_artwork() is False and desk._agent_screen_show_artwork() is False
-    assert len(illustrator["pressed"]) == 1
-    illustrator.update(name="b.ai", works=True)
-    assert desk._agent_screen_show_artwork() is True
+    assert len(illustrator["pressed"]) == 1         # not at once: the first press may still arrive
+    now[0] += 2.1
+    illustrator["works"] = True
+    assert desk._agent_screen_show_artwork() is True and len(illustrator["pressed"]) == 2
+
+
+def test_a_document_that_never_changes_is_left_after_six_presses(illustrator, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(desk.time, "monotonic", lambda: now[0])
+    illustrator["works"] = False
+    for _ in range(12):
+        desk._agent_screen_show_artwork()
+        now[0] += 1000
+    assert len(illustrator["pressed"]) == 6
+
+
+@pytest.mark.parametrize("wanted, tried", [({}, 1), ({"artwork": False}, 0)])
+def test_every_picture_for_the_agent_shows_the_artwork(monkeypatch, wanted, tried):
+    from AutoCua.agent_screen.windows import service as screen
+    asked = []
+    monkeypatch.setattr(screen, "parked_front", lambda: None)
+    monkeypatch.setattr(desk, "_on_second_desktop", asked.append)
+    shown = screen.AgentScreen.__new__(screen.AgentScreen)
+    monkeypatch.setattr(shown, "_taken", lambda: "pixels", raising=False)
+    monkeypatch.setattr(shown, "_picture", lambda taken: taken, raising=False)
+    assert shown.shot(**wanted) == "pixels" and asked == [desk._agent_screen_show_artwork] * tried
 
 
 @pytest.mark.parametrize("state", [{"enabled": False}, {"shown": [PANEL, TOP]}, {"focus": PANEL, "kind": "Edit"},

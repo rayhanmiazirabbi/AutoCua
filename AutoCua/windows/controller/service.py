@@ -572,7 +572,8 @@ def _agent_screen_shortcut_target():
 
 
 _GPU_DRAWN = re.compile(r"^(.*?)\*? @ .*\([^()/]*/(?![^()]*CPU)[^()]*\)\s*$")
-_agent_screen_stays = set()          # (window, document) that ctrl+e did not change: not pressed there again
+_agent_screen_stays = {}             # (window, document) that ctrl+e did not change: (times pressed, when to press again)
+_agent_screen_artwork = threading.Lock()     # one switch at a time: two presses would undo each other
 
 
 def _agent_screen_gpu_document(top):
@@ -590,14 +591,24 @@ def _agent_screen_show_artwork():
     artwork is in the pictures. Every document opens drawn by the graphics card, and on a desktop nobody sees that
     canvas stays white, or keeps an old picture, whatever is in it; a forced repaint did not help (measured,
     Illustrator 2021). It holds for that document while it is open: no setting of the user's is changed.
-    Runs on the second desktop, before the agent's scan. Left for a later scan while a dialog or a menu is open,
-    or the cursor is in a panel's text box. Gives whether it switched."""
+    Runs on the second desktop, before the agent's picture. Left for a later picture while a dialog or a menu is
+    open, or the cursor is in a panel's text box. While Illustrator is still starting, the document's title is there
+    but the press is lost: it is tried again with a later picture, after 2 s, 4 s and so on, six times at most.
+    Gives whether it switched."""
+    with _agent_screen_artwork:
+        return _agent_screen_switch_to_cpu()
+
+
+def _agent_screen_switch_to_cpu():
     try:
         top, focus = _agent_screen_key_target()
     except _NotDone:
         return False
     name = _agent_screen_gpu_document(top)
-    if name is None or (top, name) in _agent_screen_stays or not _user32.IsWindowEnabled(top):
+    if name is None or not _user32.IsWindowEnabled(top):
+        return False
+    pressed, again = _agent_screen_stays.get((top, name), (0, 0.0))
+    if pressed >= 6 or time.monotonic() < again:
         return False
     theirs = _agent_screen_thread(top)
     shown = _agent_screen_windows()
@@ -624,11 +635,12 @@ def _agent_screen_show_artwork():
         _press_on_agent_screen(_keys_on_agent_screen("ctrl+e"))
         switched = _agent_screen_wait(2.0, lambda: _agent_screen_gpu_document(top) is None)
         if switched:
+            _agent_screen_stays.pop((top, name), None)
             _agent_screen_read_out(canvas, 0.05, 3)     # it has drawn the canvas
         else:
-            _agent_screen_stays.add((top, name))
-            logger.warning("Agent screen: Illustrator did not change '%s' to its CPU preview: its canvas may be blank",
-                           name)
+            _agent_screen_stays[(top, name)] = (pressed + 1, time.monotonic() + 2.0 * 2 ** pressed)
+            logger.warning("Agent screen: Illustrator did not change '%s' to its CPU preview (press %d): its canvas "
+                           "may be blank", name, pressed + 1)
     finally:
         if focus != canvas and _agent_screen_thread(focus) == theirs:
             keyboard_to(focus)

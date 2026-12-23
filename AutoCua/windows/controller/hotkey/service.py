@@ -194,7 +194,7 @@ def _agent_screen_picture():
     from ....agent_screen.windows.service import running
     try:
         screen = running()
-        return screen.shot() if screen else None
+        return screen.shot(artwork=False) if screen else None
     except Exception as e:
         logger.debug("Agent screen: no picture to watch the shortcut by: %r", e)
         return None
