@@ -1378,9 +1378,10 @@ class AgentScreen:
         app's name, goes in the list of what is open there (opened), with its program file: the command
         line's first part, in quotes when it holds a space. It waits while the user has the Agent screen."""
         turns.wait_for_user()
-        started = json.loads(_ask(_desktop.launch, command))
+        program = command[1:command.find('"', 1)] if command.startswith('"') else command.split(" ")[0]
+        with turns.busy(f"Opening {name or os.path.basename(program)}"):
+            started = json.loads(_ask(_desktop.launch, command))
         if name:
-            program = command[1:command.find('"', 1)] if command.startswith('"') else command.split(" ")[0]
             self._apps.append((name, os.path.normcase(program)))
         return started
 
@@ -1410,7 +1411,8 @@ class AgentScreen:
         except Exception as e:               # the command runs all the same: such an app then opens on the user's screen
             logger.warning("Agent screen: Store apps are not kept off the user's screen: %r", e)
         try:
-            return _ask(_desktop.run, command, folder)
+            with turns.busy("Running a command"):
+                return _ask(_desktop.run, command, folder)
         except BaseException:
             if self._starts is not None:
                 self._starts._ended.set()    # nothing more comes: its watching ends
@@ -1658,10 +1660,13 @@ def agent_screen():
     with _one_lock:
         if _one is None or not _one.alive():
             _one = AgentScreen()
-            if os.environ.get("AUTOCUA_AGENT_SCREEN_VIEWER") == "1":
+            turns.tell()
+            # How the user learns of it: a notice and an icon by the clock; "1" opens the viewer's window; "0" nothing.
+            how = os.environ.get("AUTOCUA_AGENT_SCREEN_VIEWER", "").strip()
+            if how != "0":
                 try:
                     from . import viewer
-                    viewer.show()
+                    viewer.show() if how == "1" else viewer.wait_by_the_clock()
                 except Exception as e:           # the Agent screen works the same unwatched
                     logger.warning("Agent screen: no viewer: %r", e)
         return _one

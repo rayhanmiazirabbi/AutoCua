@@ -134,3 +134,35 @@ def test_the_button_is_only_there_when_it_can_be_pressed():
     assert not viewer._words(False, "idle", "")[2]
     assert not viewer._words(True, "user", "")[2] and not viewer._words(True, "taking", "")[2]
     assert viewer._words(True, "working", "")[2] and viewer._words(True, "idle", "it failed")[0] == "it failed"
+
+
+# ---- what the user is told of the agent
+
+def test_the_user_reads_what_the_agent_does_but_not_what_it_types(view):
+    view.set_elements({"1": {"name": "Save"}, "2": {"name": "hunter2"}}, "Notepad")
+    assert view._told({"type": "left_click", "id": "1"}) == "Clicking 'Save' in Notepad"
+    for item in ({"type": "input", "id": "2", "text": "hunter2"}, {"type": "typewrite", "text": "hunter2"}):
+        assert "hunter2" not in view._told(item)
+    assert view._told({"type": "hotkey", "value": "ctrl+s"}) == "Pressing ctrl+s in Notepad"
+    view.route_action([{"type": "left_click", "id": "1"}])
+    assert turns.told()[2] == "Clicking 'Save' in Notepad"
+
+
+def test_a_command_counts_as_work_but_does_not_hold_a_take_over():
+    turns.tell(who="claude-code", purpose="Fix the logo", doing="Starting")
+    with turns.busy("Running a command"):
+        assert turns.state() == "working" and turns.told()[3] == 0
+        began = time.monotonic()
+        with turns.user_works(5):
+            assert time.monotonic() - began < 1
+    assert turns.told()[:3] == ("claude-code", "Fix the logo", "Running a command")
+
+
+def test_the_words_for_the_user():
+    assert viewer._doing(("claude-code", "", "Clicking 'Save'", 5), True) == "claude-code: Clicking 'Save'"
+    assert viewer._doing(("", "", "", 60 * 75), False) == "The agent has done nothing for 1 h 15 min"
+    title, text = viewer._notice(("claude-code", "Fix the logo", "Starting", 0), False)
+    assert title == "claude-code started the Agent Screen" and text.startswith("Fix the logo\n")
+    assert "is back on" in viewer._notice(("", "", "", 0), True)[0]
+    title, text = viewer._notice(("x" * 90, "y" * 900, "", 0), True)
+    assert len(title) < 64 and len(text) < 256

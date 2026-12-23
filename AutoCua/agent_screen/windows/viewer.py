@@ -7,16 +7,23 @@ Agent screen, as push_screen does (_agent_screen_push in windows/controller/serv
 white button to hand it back), but the user asks for it, not the agent. The agent waits meanwhile (turns.py).
 
 It lives in the process that has the Agent screen, on a thread of its own, and is reached by nothing but the
-mouse: no port, no page. It opens with the Agent screen when AUTOCUA_AGENT_SCREEN_VIEWER=1 (the MCP server sets
-that), without taking the keyboard. Closed, it is only hidden, and costs nothing: `show()` brings it back, and
-so does, from any terminal,
+mouse: no port, no page. It does not come up by itself, not to get between the user's work. An icon by the clock is
+there as long as the Agent screen is, whoever started it: its tip says which agent it is and what it does, a click
+opens the window, a right click offers to close the Agent screen. A silent notice says when an agent starts the
+Agent screen, or comes back to one left open. Nothing is closed because it is idle: an agent may have left it open
+to go on there later. AUTOCUA_AGENT_SCREEN_VIEWER=1 opens the window each time, 0 shows nothing at all.
+
+Closed, the window is only hidden, and costs nothing: `show()` brings it back, and so does, from any terminal,
 
     python -m AutoCua.agent_screen.windows.viewer
 """
 import atexit
 import ctypes
+import io
 import logging
+import os
 import threading
+import time
 from ctypes import wintypes
 
 logger = logging.getLogger(__name__)
@@ -24,7 +31,13 @@ logger = logging.getLogger(__name__)
 _CLASS = "AutoCuaAgentScreenViewer"
 _TITLE = "Agent Screen (live)"
 _TAKE_OVER = 100                    # the button's id (1 would be what Enter presses anywhere in the window)
+_CLOSE_IT = 101                     # and the other button's
+_WATCH = 102                        # in the icon's menu
 _WM_SHOW, _WM_END = 0x8001, 0x8002  # WM_APP + ...: show the window; end it
+_WM_ICON = 0x8003                   # something was done with the icon by the clock
+_NOTICE_AFTER = 1.5                 # seconds from an agent's start to its notice: what it does is known by then
+_AWAY = 600.0                       # an agent heard of again after so many seconds has come back: a notice, too
+_LOGO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir, "logo", "logo.png"))
 _BAR = 44                           # the height of the bar under the picture, at 100%
 _PATIENCE = 10.0                    # seconds the agent's action going on gets to end before the user has the screen
 
@@ -43,8 +56,18 @@ class _Paint(ctypes.Structure):
                 ("fRestore", wintypes.BOOL), ("fIncUpdate", wintypes.BOOL), ("rgbReserved", ctypes.c_byte * 32)]
 
 
+class _Icon(ctypes.Structure):
+    """NOTIFYICONDATAW."""
+    _fields_ = [("cbSize", wintypes.DWORD), ("hWnd", wintypes.HWND), ("uID", wintypes.UINT), ("uFlags", wintypes.UINT),
+                ("uCallbackMessage", wintypes.UINT), ("hIcon", wintypes.HANDLE), ("szTip", wintypes.WCHAR * 128),
+                ("dwState", wintypes.DWORD), ("dwStateMask", wintypes.DWORD), ("szInfo", wintypes.WCHAR * 256),
+                ("uVersion", wintypes.UINT), ("szInfoTitle", wintypes.WCHAR * 64), ("dwInfoFlags", wintypes.DWORD),
+                ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", wintypes.HANDLE)]
+
+
 # Its own copies of the libraries, for its own argument types.
 _user32, _gdi32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32")
+_shell32 = ctypes.WinDLL("shell32")
 _kernel32 = ctypes.WinDLL("kernel32")
 _H, _I, _U, _B, _S = wintypes.HANDLE, ctypes.c_int, wintypes.UINT, wintypes.BOOL, wintypes.LPCWSTR
 _W, _L, _RECT = wintypes.WPARAM, wintypes.LPARAM, ctypes.POINTER(wintypes.RECT)
@@ -82,6 +105,18 @@ for _dll, _name, _gives, _takes in (
         (_user32, "FindWindowExW", _H, (_H, _H, _S, _S)),
         (_user32, "GetWindowThreadProcessId", wintypes.DWORD, (_H, ctypes.POINTER(wintypes.DWORD))),
         (_user32, "AllowSetForegroundWindow", _B, (wintypes.DWORD,)),
+        (_user32, "RegisterWindowMessageW", _U, (_S,)),
+        (_user32, "CreateIconFromResourceEx", _H, (ctypes.c_char_p, wintypes.DWORD, _B, wintypes.DWORD, _I, _I, _U)),
+        (_user32, "DestroyIcon", _B, (_H,)),
+        (_user32, "LoadIconW", _H, (_H, _H)),
+        (_user32, "GetSystemMetrics", _I, (_I,)),
+        (_user32, "CreatePopupMenu", _H, ()),
+        (_user32, "AppendMenuW", _B, (_H, _U, ctypes.c_size_t, _S)),
+        (_user32, "TrackPopupMenu", _I, (_H, _U, _I, _I, _I, _H, _H)),
+        (_user32, "DestroyMenu", _B, (_H,)),
+        (_user32, "GetCursorPos", _B, (ctypes.POINTER(wintypes.POINT),)),
+        (_user32, "MessageBoxW", _I, (_H, _S, _S, _U)),
+        (_shell32, "Shell_NotifyIconW", _B, (wintypes.DWORD, ctypes.POINTER(_Icon))),
         (_gdi32, "CreateFontW", _H, (_I,) * 5 + (wintypes.DWORD,) * 8 + (_S,)),
         (_gdi32, "DeleteObject", _B, (_H,)),
         (_gdi32, "GetStockObject", _H, (_I,)),
@@ -101,8 +136,29 @@ def _fitted(size, room):
     return (room[0] - width) // 2, (room[1] - height) // 2, width, height
 
 
-def _words(on, whose, problem):
-    """(what the bar says, what the button says, whether it can be pressed)."""
+def _long(seconds):
+    minutes = int(seconds // 60)
+    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60} min"
+
+
+def _doing(told, working):
+    """What the agent does, or how long it has done nothing, from turns.told()."""
+    who, purpose, doing, quiet = told
+    who = who or "The agent"
+    if working or quiet < 60:
+        return f"{who}: {doing or 'started'}"
+    return f"{who} has done nothing for {_long(quiet)}" + (f" (last: {doing})" if doing else "")
+
+
+def _notice(told, back):
+    """(title, text) of the notice that an agent started the Agent screen, or came back to it."""
+    who, purpose, doing, _ = told
+    title = f"{who or 'An agent'} {'is back on' if back else 'started'} the Agent Screen"
+    return title[:63], f"{(purpose or doing or 'It works there, away from your screen')[:200]}\nClick to watch."
+
+
+def _words(on, whose, problem, doing=""):
+    """(what the bar says, what the button says, whether it can be pressed). `doing`: _doing's words."""
     if not on:
         return "The Agent Screen is off", "Take over", False
     if whose == "user":
@@ -111,14 +167,22 @@ def _words(on, whose, problem):
         return "Waiting for the agent's current action to end", "Taking over", False
     if problem:
         return problem, "Take over", True
-    return "The agent is working" if whose == "working" else "The agent is not acting right now", "Take over", True
+    return doing or ("The agent is working" if whose == "working" else "The agent is not acting right now"), "Take over", True
 
 
 class _Viewer:
     """The window, on a thread of its own; a second thread fetches the film while the window is on show."""
 
-    def __init__(self):
-        self.hwnd = self._button = self._label = self._font = None
+    def __init__(self, shown=True):
+        self.hwnd = self._button = self._close = self._label = self._font = None
+        self._shown = shown             # whether the window comes up, or only the icon
+        self._icon = None               # the icon by the clock, while it is there
+        self._logo = self._taskbar = None
+        self._tip = ""                  # what the icon says
+        self._screen = None             # the Agent screen the user was told of
+        self._tell_at = None            # (when to give the notice, whether the agent came back)
+        self._quiet = 0.0
+        self._asking = False            # the question before closing the Agent screen is on show
         self._room = (1, 1)             # the picture's room in the window, in pixels
         self._picture = None            # what it shows: (pixels, width, height)
         self._said = None               # what the bar and the button say now
@@ -152,6 +216,8 @@ class _Viewer:
         self._look.set()
         if self._font:
             _gdi32.DeleteObject(self._font)
+        if self._logo:
+            _user32.DestroyIcon(self._logo)
         _user32.UnregisterClassW(_CLASS, _kernel32.GetModuleHandleW(None))      # it would call this one's _proc
 
     def _make(self):
@@ -175,10 +241,18 @@ class _Viewer:
         self._label = _user32.CreateWindowExW(0, "STATIC", "", 0x50004200, 0, 0, 0, 0, self.hwnd, None, instance, None)
         self._button = _user32.CreateWindowExW(0, "BUTTON", "Take over", 0x50010000, 0, 0, 0, 0, self.hwnd, _TAKE_OVER,
                                                instance, None)
+        self._close = _user32.CreateWindowExW(0, "BUTTON", "Close screen", 0x50010000, 0, 0, 0, 0, self.hwnd, _CLOSE_IT,
+                                              instance, None)
+        self._taskbar = _user32.RegisterWindowMessageW("TaskbarCreated")        # Explorer started again: its icons are gone
+        try:
+            self._logo = _logo(_user32.GetSystemMetrics(49) or 16)
+        except Exception as e:
+            logger.debug("Agent screen: the icon by the clock is Windows' own: %r", e)
         self._lay_out(True)
         self._say()
         _user32.SetTimer(self.hwnd, 1, 250, None)
-        _user32.ShowWindow(self.hwnd, 4)            # shown, and the user's window keeps the keyboard
+        if self._shown:
+            _user32.ShowWindow(self.hwnd, 4)        # shown, and the user's window keeps the keyboard
         self._look.set()
 
     def _lay_out(self, font=False):
@@ -186,7 +260,7 @@ class _Viewer:
         if font:
             old, self._font = self._font, _gdi32.CreateFontW(-round(13 * scale), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0,
                                                              "Segoe UI")
-            for part in (self._label, self._button):
+            for part in (self._label, self._button, self._close):
                 _user32.SendMessageW(part, 0x0030, self._font, 1)
             if old:
                 _gdi32.DeleteObject(old)
@@ -196,16 +270,21 @@ class _Viewer:
             return                                  # minimized
         bar, gap, button = round(_BAR * scale), round(8 * scale), round(110 * scale)
         self._room = (box.right, max(1, box.bottom - bar))
-        _user32.SetWindowPos(self._label, None, gap * 2, box.bottom - bar + gap, max(1, box.right - button - gap * 4),
+        _user32.SetWindowPos(self._label, None, gap * 2, box.bottom - bar + gap, max(1, box.right - button * 2 - gap * 5),
                              bar - gap * 2, 0x0014)
+        _user32.SetWindowPos(self._close, None, box.right - button * 2 - gap * 2, box.bottom - bar + gap, button, bar - gap * 2,
+                             0x0014)
         _user32.SetWindowPos(self._button, None, box.right - button - gap, box.bottom - bar + gap, button, bar - gap * 2,
                              0x0014)
         _user32.InvalidateRect(self.hwnd, None, True)
 
     def _say(self):
         from . import service, turns
-        on = service.running() is not None
-        said = _words(on, turns.state(), self._problem)
+        one = service.running()
+        on, whose, told = one is not None, turns.state(), turns.told()
+        doing = _doing(told, whose == "working")
+        said = _words(on, whose, self._problem, doing)
+        self._by_the_clock(one, told, said[0])
         if not on and self._picture is not None:
             self._picture = None
             _user32.InvalidateRect(self.hwnd, None, False)
@@ -214,6 +293,64 @@ class _Viewer:
             _user32.SetWindowTextW(self._label, said[0])
             _user32.SetWindowTextW(self._button, said[1])
             _user32.EnableWindow(self._button, said[2])
+            _user32.EnableWindow(self._close, said[2])      # not while the user has the screen, either
+
+    # ---- the icon by the clock
+
+    def _by_the_clock(self, one, told, tip):
+        """The icon while there is an Agent screen, its tip, and the notice when an agent starts or comes back."""
+        if one is None:
+            self._screen = self._tell_at = None
+            self._no_icon()
+            return
+        now, was, self._quiet = time.monotonic(), self._quiet, told[3]
+        if one is not self._screen:
+            self._screen, self._tell_at = one, (now + _NOTICE_AFTER, False)
+        elif was >= _AWAY and self._quiet < _AWAY:
+            self._tell_at = (now + _NOTICE_AFTER, True)
+        tip = f"Agent Screen\n{tip}"[:127]
+        if self._icon is None:
+            self._icon = _Icon(ctypes.sizeof(_Icon), self.hwnd, 1, 0x87, _WM_ICON,       # MESSAGE, ICON, TIP, SHOWTIP
+                               self._logo or _user32.LoadIconW(None, 32512), tip)
+            if not _shell32.Shell_NotifyIconW(0, ctypes.byref(self._icon)):
+                self._icon = None                   # no taskbar yet: the next tick tries again
+                return
+            self._icon.uVersion = 4
+            _shell32.Shell_NotifyIconW(4, ctypes.byref(self._icon))
+            self._tip = tip
+        elif tip != self._tip:
+            self._tip = self._icon.szTip = tip
+            self._icon.uFlags = 0x84
+            _shell32.Shell_NotifyIconW(1, ctypes.byref(self._icon))
+        if self._tell_at is not None and now >= self._tell_at[0]:
+            back, self._tell_at = self._tell_at[1], None
+            if not self._shows():                   # who watches knows already
+                self._icon.szInfoTitle, self._icon.szInfo = _notice(told, back)
+                self._icon.dwInfoFlags = 0x90 | (4 if self._logo else 1)     # no sound, not in quiet hours; the icon itself
+                self._icon.hBalloonIcon = None
+                self._icon.uFlags = 0x90            # INFO, SHOWTIP
+                _shell32.Shell_NotifyIconW(1, ctypes.byref(self._icon))
+
+    def _no_icon(self):
+        icon, self._icon = self._icon, None
+        if icon is not None:
+            _shell32.Shell_NotifyIconW(2, ctypes.byref(icon))
+
+    def _menu(self):
+        at, menu = wintypes.POINT(), _user32.CreatePopupMenu()
+        off = 0 if self._said and self._said[2] else 1          # MF_GRAYED
+        _user32.AppendMenuW(menu, 0, _WATCH, "Watch live")
+        _user32.AppendMenuW(menu, off, _TAKE_OVER, "Take over")
+        _user32.AppendMenuW(menu, 0x800, 0, None)
+        _user32.AppendMenuW(menu, off, _CLOSE_IT, "Close Agent Screen...")
+        _user32.GetCursorPos(ctypes.byref(at))
+        _user32.SetForegroundWindow(self.hwnd)      # or a click beside the menu would not close it
+        chosen = _user32.TrackPopupMenu(menu, 0x0182, at.x, at.y, 0, self.hwnd, None)   # RIGHTBUTTON, NONOTIFY, RETURNCMD
+        _user32.DestroyMenu(menu)
+        if chosen == _WATCH:
+            _user32.PostMessageW(self.hwnd, _WM_SHOW, 1, 0)
+        elif chosen:
+            _user32.PostMessageW(self.hwnd, 0x0111, chosen, 0)
 
     def _draw(self):
         paint = _Paint()
@@ -252,6 +389,21 @@ class _Viewer:
                     self._problem = ""
                     threading.Thread(target=self._take_over, name="autocua-take-over", daemon=True).start()
                     return 0
+                if message == 0x0111 and wparam & 0xFFFF == _CLOSE_IT and wparam >> 16 == 0:
+                    if not self._asking:
+                        self._asking = True
+                        threading.Thread(target=self._close_screen, name="autocua-close", daemon=True).start()
+                    return 0
+                if message == _WM_ICON:
+                    done = lparam & 0xFFFF
+                    if done in (0x0400, 0x0401, 0x0405):        # a click, Enter, a click on the notice
+                        _user32.PostMessageW(hwnd, _WM_SHOW, 1, 0)
+                    elif done == 0x007B:            # a right click
+                        self._menu()
+                    return 0
+                if message == self._taskbar:
+                    self._icon = None               # the timer makes a new one
+                    return 0
                 if message == 0x0010:               # its Close button: hidden, for show() to bring back
                     _user32.ShowWindow(hwnd, 0)
                     return 0
@@ -264,6 +416,7 @@ class _Viewer:
                     self._look.set()
                     return 0
                 if message == _WM_END:
+                    self._no_icon()
                     _user32.DestroyWindow(hwnd)
                     return 0
                 if message == 0x0002:               # it is gone
@@ -308,12 +461,52 @@ class _Viewer:
             finally:
                 film.close()
 
+    def _close_screen(self):
+        """The user closes the Agent screen, once they have said yes: what is not saved there is lost."""
+        from . import service
+        try:
+            one = service.running()
+            if one is None:
+                return
+            apps = ", ".join(one.opened()[:8])
+            text = ((f"Open there: {apps}.\n\n" if apps else "") + f"{_doing(_told(), False)}.\n\n"
+                    "Closing it ends those apps, and what is not saved in them is lost. Close the Agent Screen?")
+            # YESNO, ICONWARNING, the second button chosen, in front
+            if _user32.MessageBoxW(None, text, "Agent Screen", 0x00010134) != 6 or service.running() is not one:
+                return
+            logger.info("Agent screen: the user closes it")
+            service.stop()
+            _user32.ShowWindow(self.hwnd, 0)
+        except Exception as e:
+            logger.warning("Agent screen: not closed: %r", e)
+            self._problem = f"Not closed: {e}"
+        finally:
+            self._asking = False
+
     def _take_over(self):
         try:
             take_over()
         except Exception as e:
             logger.warning("Agent screen: not taken over: %r", e)
             self._problem = f"Not taken over: {e}"
+
+
+def _told():
+    from . import turns
+    return turns.told()
+
+
+def _logo(side):
+    """The app's logo as an icon of `side` pixels."""
+    from PIL import Image
+    out = io.BytesIO()
+    with Image.open(_LOGO) as picture:
+        picture = picture.convert("RGBA")
+        edge = picture.width // 13                  # its empty border
+        picture = picture.crop((edge, edge, picture.width - edge, picture.height - edge))
+        picture.resize((side, side), Image.Resampling.LANCZOS).save(out, "PNG")
+    data = out.getvalue()
+    return _user32.CreateIconFromResourceEx(data, len(data), True, 0x00030000, side, side, 0)
 
 
 def take_over(patience=_PATIENCE):
@@ -345,6 +538,14 @@ def show(front=False):
         return bool(_viewer.hwnd) and not _viewer._ended
 
 
+def wait_by_the_clock():
+    """Only the icon and the notice, without the window; one that is there already stays as it is."""
+    global _viewer
+    with _viewer_lock:
+        if _viewer is None or not _viewer.thread.is_alive():
+            _viewer = _Viewer(shown=False)
+
+
 def _end():
     """At this process's end: no window may call into a Python that is going away."""
     if _viewer is not None and _viewer.hwnd and _viewer.thread.is_alive():
@@ -367,7 +568,7 @@ def main():
         _user32.AllowSetForegroundWindow(pid.value)
         found += bool(_user32.PostMessageW(hwnd, _WM_SHOW, 1, 0))
     print("The viewer is on your screen." if found else
-          "No viewer yet: it opens with the Agent Screen (agent_screen_start), where AUTOCUA_AGENT_SCREEN_VIEWER=1.")
+          "No viewer yet: it comes with the Agent Screen (agent_screen_start).")
     return 0 if found else 1
 
 

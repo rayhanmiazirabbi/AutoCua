@@ -4076,7 +4076,7 @@ class AgentScreenScanner(UIElementScanner):
         """Read the second desktop: its windows and elements, then its picture. While the user has it (they may
         type a password there), the scan waits."""
         from ...agent_screen.windows import turns
-        with turns.agent_acts():
+        with turns.agent_acts(doing="Looking at the screen"):
             self._scan_elements()
 
     def _scan_elements(self):

@@ -978,11 +978,25 @@ class ControllerView:
     _turn = None                # the turn going on there (agent_screen/windows/turns.py)
     _looked = 0                 # how often the user had handed the Agent screen back when the agent last looked at it
 
-    def _start_turn(self, kind):
+    def _told(self, item):
+        """What the user reads of an action (agent_screen/windows/viewer.py). Never what is typed: it may be a password."""
+        kind = item.get("type")
+        what = {"left_click": "Clicking", "right_click": "Right-clicking", "input": "Typing in", "typewrite": "Typing",
+                "hotkey": f"Pressing {item.get('value') or 'keys'}", "switch_app": "Changing to another app"}[kind]
+        if kind in ("left_click", "right_click", "input"):
+            info = self.controller_service.elements_mapping.get(str(item.get("id"))) or {}
+            name = " ".join(str(info.get("name") or "").split())
+            # The name of a text field can be the text in it.
+            what += f" '{name[:40]}'" if name and kind != "input" else " a field" if kind == "input" else " something"
+        app = " ".join(str(getattr(self.controller_service, "application_name", None) or "").split())
+        return f"{what} in {app[:40]}" if app else what
+
+    def _start_turn(self, item):
         """The agent's turn on the Agent screen, once the user does not have it. Gives a refusal, and no turn, when
         they had it since the agent last looked: the action was chosen for a screen that may be another now."""
         from ...agent_screen.windows import turns
-        turn = turns.agent_acts(self.stop_event)
+        kind = item.get("type")
+        turn = turns.agent_acts(self.stop_event, self._told(item))
         try:
             turn.__enter__()
         except turns.UserHasIt:
@@ -1069,7 +1083,7 @@ class ControllerView:
                     refused = self._not_on_agent_screen(action_item)
                     self._end_turn()
                     if not refused and action_type in self._TURNS:
-                        refused = self._start_turn(action_type)
+                        refused = self._start_turn(action_item)
                     if refused:
                         return refused
 

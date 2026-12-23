@@ -6,18 +6,24 @@ is old afterwards. So each of its actions and scans is a turn (`agent_acts`): it
 screen, and the user gets it once the turn going on is over. `visits` counts the times it was handed back: an
 action chosen before the last one is refused (ControllerView in windows/controller/view.py).
 
+It also keeps what the user is told of the agent (viewer.py): who it is, what it is there for, what it does now and
+how long it has done nothing. Typed text and commands are never in it.
+
 Nothing here touches a window: this is only the bookkeeping.
 """
 import contextlib
 import threading
 import time
 
-_change = threading.Condition()     # told of each change of the five below
+_change = threading.Condition()     # told of each change of what is below
 _acting = 0                         # the agent's turns going on now
 _acted = 0.0                        # when the last one ended (time.monotonic)
 _wanted = False                     # the user takes the screen, or has it: the agent starts nothing new
 _there = False                      # the user has it: what the agent still does must not go through
 _visits = 0                         # how often the user has handed it back
+_busy = 0                           # programs and commands being started there: not turns, a take over does not wait for them
+_who = _purpose = _doing = ""       # the agent's name, what it said it is there for, what it does (or did last)
+_heard = time.monotonic()           # when an agent was last heard of
 
 
 class UserHasIt(RuntimeError):
@@ -41,7 +47,40 @@ def state():
             return "user"
         if _wanted:
             return "taking"
-        return "working" if _acting or time.monotonic() - _acted < 2.0 else "idle"
+        return "working" if _acting or _busy or time.monotonic() - _acted < 2.0 else "idle"
+
+
+def tell(who=None, purpose=None, doing=None):
+    """An agent was heard of. What is None stays as it was."""
+    global _who, _purpose, _doing, _heard
+    with _change:
+        _who = _who if who is None else " ".join(who.split())
+        _purpose = _purpose if purpose is None else " ".join(purpose.split())
+        _doing = _doing if doing is None else " ".join(doing.split())
+        _heard = time.monotonic()
+
+
+def told():
+    """(who, purpose, doing, seconds since an agent was last heard of)."""
+    with _change:
+        quiet = 0.0 if _acting or _busy else max(0.0, time.monotonic() - _heard)
+        return _who, _purpose, _doing, quiet
+
+
+@contextlib.contextmanager
+def busy(doing):
+    """Something of the agent's that may take long and is no turn: the user can take the screen over meanwhile."""
+    global _busy, _acted
+    tell(doing=doing)
+    with _change:
+        _busy += 1
+    try:
+        yield
+    finally:
+        with _change:
+            _busy -= 1
+            _acted = time.monotonic()
+        tell()
 
 
 def wait_for_user(seconds=None, stop_event=None):
@@ -60,7 +99,7 @@ def wait_for_user(seconds=None, stop_event=None):
 
 
 @contextlib.contextmanager
-def agent_acts(stop_event=None):
+def agent_acts(stop_event=None, doing=None):
     """One turn of the agent's: it starts once the user does not have the screen. UserHasIt when the run was
     stopped while it waited."""
     global _acting, _acted
@@ -71,9 +110,11 @@ def agent_acts(stop_event=None):
             if not _wanted:                 # not taken in between
                 _acting += 1
                 break
+    tell(doing=doing)
     try:
         yield
     finally:
+        tell()
         with _change:
             _acting -= 1
             _acted = time.monotonic()

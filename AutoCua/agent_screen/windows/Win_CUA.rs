@@ -347,6 +347,8 @@ extern "system" {
     fn SelectObject(dc: Handle, object: Handle) -> Handle;
     fn DeleteObject(object: Handle) -> i32;
     fn DeleteDC(dc: Handle) -> i32;
+    fn RectVisible(dc: Handle, rect: *const Rect) -> i32;
+    fn ExcludeClipRect(dc: Handle, left: i32, top: i32, right: i32, bottom: i32) -> i32;
     fn BitBlt(dc: Handle, x: i32, y: i32, w: i32, h: i32, from: Handle, from_x: i32, from_y: i32,
               rop: u32) -> i32;
     fn SetWindowOrgEx(dc: Handle, x: i32, y: i32, old: *mut Point) -> i32;
@@ -918,18 +920,23 @@ unsafe fn answers(hwnd: Handle) -> bool {
     SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 200, &mut answer) != 0
 }
 
-/// Ask Windows to paint one window into `canvas` at its place on screen.
-/// PrintWindow works for a window nobody can see, which is every window here.
-/// A window that does not reach into the picture's part of the screen (one on
-/// another monitor) leaves nothing in it, and is not asked.
-unsafe fn paint_window(canvas: Handle, screen: Handle, hwnd: Handle, frames: &Frames) {
+/// Ask Windows to paint one window into `canvas` at its place on screen, and
+/// take that place out of the canvas's clip region. PrintWindow works for a
+/// window nobody can see, which is every window here. Called from the top
+/// window down: one with no part left to show (hidden under the windows above
+/// it, or outside the picture, as on another monitor) is not asked.
+unsafe fn paint_window(canvas: Handle, screen: Handle, hwnd: Handle) {
     let mut r = Rect::default();
     if GetWindowRect(hwnd, &mut r) == 0 {
         return;
     }
-    if r.right <= frames.x0 || r.bottom <= frames.y0 || r.left >= frames.x0 + frames.width
-        || r.top >= frames.y0 + frames.height
+    let mut f = Rect::default(); // the visible frame, without the invisible resize borders
+    if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut f as *mut Rect as *mut c_void,
+                             size_of::<Rect>() as u32) != 0
     {
+        f = r;
+    }
+    if RectVisible(canvas, &f) == 0 {
         return;
     }
     if !answers(hwnd) {
@@ -939,18 +946,13 @@ unsafe fn paint_window(canvas: Handle, screen: Handle, hwnd: Handle, frames: &Fr
     if !(0 < w && w <= 16384 && 0 < h && h <= 16384) {
         return;
     }
-    let mut f = Rect::default(); // the visible frame, without the invisible resize borders
-    if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut f as *mut Rect as *mut c_void,
-                             size_of::<Rect>() as u32) != 0
-    {
-        f = r;
-    }
     let dc = CreateCompatibleDC(screen);
     let bmp = CreateCompatibleBitmap(screen, w, h);
     let old = SelectObject(dc, bmp);
     if PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT) != 0 || PrintWindow(hwnd, dc, 0) != 0 {
         BitBlt(canvas, f.left, f.top, f.right - f.left, f.bottom - f.top, dc, f.left - r.left, f.top - r.top,
                SRCCOPY);
+        ExcludeClipRect(canvas, f.left, f.top, f.right, f.bottom);
     }
     SelectObject(dc, old);
     DeleteObject(bmp);
@@ -959,7 +961,7 @@ unsafe fn paint_window(canvas: Handle, screen: Handle, hwnd: Handle, frames: &Fr
 
 /// One picture of this thread's desktop, the part `frames` names: the Agent
 /// screen's own wallpaper when it covers that part (wallpaper_first), else your
-/// wallpaper; then every window on show above that, from the bottom up. With
+/// wallpaper; then every window above that which shows, from the top down. With
 /// the Agent screen's wallpaper behind the desktop's icons, neither is painted
 /// first: Explorer's desktop window, the lowest of those windows, brings the
 /// wallpaper and the icons on it (IN_DESKTOP). Gives back its pixels, top row
@@ -982,8 +984,8 @@ unsafe fn capture(frames: &Frames) -> Res<Vec<u8>> {
     if above == windows.len() && !windows.contains(&IN_DESKTOP.load(Ordering::SeqCst)) {
         PaintDesktop(canvas);
     }
-    for &hwnd in windows[..above].iter().rev() {
-        paint_window(canvas, screen, hwnd as Handle, frames);
+    for &hwnd in &windows[..above] {
+        paint_window(canvas, screen, hwnd as Handle);
     }
     GdiFlush();
     let len = frames.width as usize * frames.height as usize * 4;
