@@ -21,6 +21,7 @@ DEFAULTS: dict[str, Any] = {
     "keep_tunnel": True,
     "tunnel": "ngrok",              # or cloudflared
     "domain": "",                   # ngrok's, without https://
+    "voice_with_app": False,
     "close_to_tray": True,
     "theme": "system",
 }

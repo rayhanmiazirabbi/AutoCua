@@ -19,7 +19,7 @@ folder this one is in. The `AutoCua` package must be installed with its compiled
 | `user.py`, `printing.py` | presence, notices, questions, clipboard; printers |
 | `agent_worker.py` | one agent's run, in a process of its own |
 | `server.py` | HTTP routes, token check, start |
-| `tokens.py`, `control.py`, `providers.py` | who may come in; `/control` for the desktop app; names of keys |
+| `tokens.py`, `control.py`, `providers.py` | who may come in; `/control` for the desktop app and voice (runs, and a model's rewriting of a dictated text); names of keys |
 
 ## Windows and elements
 

@@ -21,6 +21,7 @@ from typing import Any
 import psutil
 
 from autocua_mcp import tokens
+from autocua_mcp.providers import PROVIDER_ENV_VARS
 
 from . import __version__, autostart, connect, tunnel as tunnels
 from .home import KEYS, Home
@@ -425,6 +426,85 @@ class Api(metaclass=_Answers):
                     "SELECT caller, COUNT(*), MAX(at) FROM actions WHERE at >= ? AND source = 'mcp' GROUP BY caller ORDER BY 3 DESC LIMIT 6", (first,))]
         return {"hours": found, "callers": callers}
 
+    # ---- voice
+
+    def voice_start(self) -> dict[str, Any]:
+        try:
+            self._watch.voice.start()
+        finally:
+            self._watch.look()
+        return {}
+
+    def voice_stop(self) -> dict[str, Any]:
+        try:
+            self._watch.voice.stop()
+        finally:
+            self._watch.look()
+        return {}
+
+    def voice_set(self, name: str, value: Any) -> dict[str, Any]:
+        """`taken`: another program has the new shortcut, too."""
+        try:
+            self._watch.voice.set(**{str(name): value})
+        finally:
+            self._watch.look()
+        return {"taken": name in ("shortcut", "dictate_shortcut") and self._watch.voice.taken(name)}
+
+    def voice_model(self, provider: str, model: str) -> dict[str, Any]:
+        """Both at once: a model belongs to its provider."""
+        if provider not in PROVIDER_ENV_VARS:
+            raise ValueError("There is no such provider.")
+        try:
+            self._watch.voice.set(provider=provider, model=model)
+        finally:
+            self._watch.look()
+        return {}
+
+    def voice_mics(self) -> dict[str, Any]:
+        return {"mics": self._watch.voice.ask("mics")}
+
+    def voice_level(self) -> dict[str, Any]:
+        return self._watch.voice.ask("level")
+
+    def voice_models(self) -> dict[str, Any]:
+        return {"models": self._watch.voice.models()}
+
+    def voice_install(self) -> dict[str, Any]:
+        self._watch.voice.install()
+        self._watch.look()
+        return {}
+
+    def voice_texts(self) -> dict[str, Any]:
+        return {"texts": self._watch.voice.texts()}
+
+    def voice_forget_texts(self) -> dict[str, Any]:
+        self._watch.voice.forget_texts()
+        return {}
+
+    def voice_languages(self) -> dict[str, Any]:
+        self._watch.voice.install_languages()
+        self._watch.look()
+        return {}
+
+    def voice_enroll(self) -> dict[str, Any]:
+        self._watch.voice.enroll()
+        self._watch.look()
+        return {}
+
+    def voice_work(self) -> dict[str, Any]:
+        """How the installation or enrollment goes."""
+        return {"work": dict(self._watch.voice.work or {})}
+
+    def voice_cancel(self) -> dict[str, Any]:
+        self._watch.voice.cancel()
+        self._watch.look()
+        return {}
+
+    def voice_forget(self) -> dict[str, Any]:
+        self._watch.voice.forget()
+        self._watch.look()
+        return {}
+
     # ---- keys
 
     def keys(self) -> dict[str, Any]:
@@ -460,7 +540,7 @@ class Api(metaclass=_Answers):
         return {}
 
     def log(self, which: str = "server") -> dict[str, Any]:
-        path = {"server": self._home.server_log, "tunnel": self._home.tunnel_log, "app": self._home.app_log}[which]
+        path = {"server": self._home.server_log, "tunnel": self._home.tunnel_log, "voice": self._watch.voice.log, "app": self._home.app_log}[which]
         return {"text": _tail(path), "path": str(path)}
 
     def open(self, what: str) -> dict[str, Any]:

@@ -13,6 +13,7 @@ from .home import Home
 from .screens import Screens
 from .server import Server, Trouble
 from .tunnel import Tunnel
+from .voice import Voice
 
 logger = logging.getLogger("autocua_desktop")
 EVERY = 2.0
@@ -50,6 +51,7 @@ class Watch:
         self.visible = True                 # someone looks: then also what costs a little more is asked
         self.server_keeper, self.tunnel_keeper = Keeper(), Keeper()
         self.screens = Screens()
+        self.voice = Voice(home)
         self.now: dict[str, Any] = {"ready": False}
         self._wake, self._over = threading.Event(), False
         self._looking = threading.Lock()
@@ -81,7 +83,7 @@ class Watch:
             told: dict[str, Any] = {"ready": True, "at": time.time(), "server": server, "tunnel": tunnel, "home": str(self.home.folder),
                                     "url": self.server.url + "/mcp", "public": f"{tunnel['url']}/mcp" if tunnel.get("url") else None,
                                     "safety": safety.details(), "settings": self.home.settings, "server_settings": self.home.server_settings(env),
-                                    "control": None, "screens": self.screens.look() if self.visible else []}
+                                    "control": None, "screens": self.screens.look() if self.visible else [], "voice": self.voice.look()}
             if server["state"] == "on" and self.visible:
                 try:
                     told["control"] = control = self.server.control("state")

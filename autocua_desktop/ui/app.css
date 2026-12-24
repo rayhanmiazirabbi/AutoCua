@@ -162,6 +162,11 @@ dialog h2 { font-size: 19px; margin-bottom: 8px; }
 dialog p { margin-bottom: 14px; color: var(--soft); }
 dialog pre { max-height: 60vh; overflow: auto; }
 dialog .actions { justify-content: flex-end; margin-top: 18px; }
-label.field { display: block; margin-bottom: 14px; } label.field span { display: block; font-size: 13px; color: var(--soft); margin-bottom: 4px; } label.field input, label.field select { width: 100%; }
+.read { font: 600 22px/1.35 var(--display); min-height: 60px; margin-bottom: 14px; }
+.row select, .row input[type=text] { max-width: 270px; }
+label.field { display: block; margin-bottom: 14px; } label.field span { display: block; font-size: 13px; color: var(--soft); margin-bottom: 4px; } label.field input, label.field select, dialog textarea { width: 100%; }
+textarea { background: var(--sunk); color: inherit; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; font: 14px/1.5 var(--text); resize: vertical; }
+label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+dialog .field + .hint { margin: -6px 0 14px; }
 @media (max-width: 1000px) { .two { grid-template-columns: 1fr; } #page { padding-inline: 22px; } }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition: none !important; } }

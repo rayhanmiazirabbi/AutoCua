@@ -1,4 +1,4 @@
-"""The shortcut, held or tapped, and Esc while listening.
+"""The shortcuts, held or tapped, Esc while listening, and Enter when the user is asked.
 
 A keyboard hook and not RegisterHotKey: that one does not tell when the key is let go, nor whether a program pressed it.
 Presses made by programs (SendInput) do not count, so an agent does not open the microphone this way."""
@@ -12,7 +12,9 @@ from ctypes import wintypes
 from typing import Callable
 
 DEFAULT = "Ctrl+Shift+Space"    # Ctrl+Alt+Space is often another program's
-_ESC = 0x1B
+DICTATE = "Ctrl+Alt+D"
+OURS = 0x41C0A                  # marks what Voice itself types, see keyboard.py
+_ESC, _ENTER = 0x1B, 0x0D
 # name: (its keys, the one to ask Windows for, RegisterHotKey's number)
 _MODIFIERS = {"ctrl": ({0x11, 0xA2, 0xA3}, 0x11, 2), "alt": ({0x12, 0xA4, 0xA5}, 0x12, 1), "shift": ({0x10, 0xA0, 0xA1}, 0x10, 4),
               "win": ({0x5B, 0x5C}, 0x5B, 8)}
@@ -49,41 +51,60 @@ class Keys:
     """What the presses mean. `press` gives True for one that no other program shall see."""
 
     def __init__(self, tell: Callable[[str, float], None], listening: Callable[[], bool], programs: bool = False,
-                 held: Callable[[int], bool] = lambda key: True, shortcut: Shortcut | None = None):
+                 held: Callable[[int], bool] = lambda key: True, shortcut: Shortcut | None = None,
+                 asking: Callable[[], bool] = lambda: False, dictate: Shortcut | None = None):
+        """`tell` gets down for the shortcut, dictate for the other one, up for both."""
         self.tell, self.listening, self.programs, self.held = tell, listening, programs, held
-        self.shortcut = shortcut or Shortcut()
+        self.asking = asking
+        self.shortcuts = [("down", shortcut or Shortcut())] + ([("dictate", dictate)] if dictate else [])
+        self.presses = 0                    # of keys that went to the program in front, but not Voice's own
         self._down: set[int] = set()
-        self._on = self._esc = False
+        self._on = 0                        # the last key of the shortcut that is down
+        self._freed: set[int] = set()       # modifiers that are down, and that Windows was told are not
+        self._kept: set[int] = set()        # Esc and Enter that are down and were told
+
+    def free(self) -> set[int]:
+        """The modifiers that are down. From now on Windows is told that they are not: the caller does that."""
+        down = set(self._down) - self._freed
+        self._freed |= down
+        return down
+
+    def modifiers(self) -> bool:
+        return bool(set(self._down) - self._freed)
 
     def press(self, key: int, down: bool, injected: bool, at: float) -> bool:
         if injected and not self.programs:
             return False
         if key in _OF:
             (self._down.add if down else self._down.discard)(key)
+            if not down:
+                self._freed.discard(key)
             return False
-        if key == self.shortcut.key:
+        if self._on and key == self._on:
             if not down:
-                was, self._on = self._on, False
-                if was:
-                    self.tell("up", at)
-                return was
-            if self._on:                    # the key repeats
-                return True
+                self._on = 0
+                self.tell("up", at)
+            return True                     # or the key repeats
+        if any(key == shortcut.key for _, shortcut in self.shortcuts):
+            if not down or self._on:
+                return False
             # `held` asks Windows too: a key let go at the lock screen was not told here
-            want = self.shortcut.modifiers
-            if {_OF[one] for one in self._down} == want and all(self.held(_MODIFIERS[name][1]) for name in want):
-                self._on = True
-                self.tell("down", at)
+            now = {_OF[one] for one in self._down}
+            freed = {_OF[one] for one in self._freed}
+            for what, shortcut in self.shortcuts:
+                if key == shortcut.key and now == shortcut.modifiers and all(name in freed or self.held(_MODIFIERS[name][1]) for name in now):
+                    self._on = key
+                    self.tell(what, at)
+                    return True
+        elif key in (_ESC, _ENTER):
+            if key in self._kept:           # it repeats, or is let go
+                if not down:
+                    self._kept.discard(key)
                 return True
-        elif key == _ESC:
-            if down and (self._esc or self.listening()):
-                if not self._esc:
-                    self.tell("cancel", at)
-                self._esc = True
+            if down and (self.listening() if key == _ESC else self.asking() and not any(self.held(one) for one in self._down)):
+                self._kept.add(key)
+                self.tell("cancel" if key == _ESC else "yes", at)
                 return True
-            if not down:
-                was, self._esc = self._esc, False
-                return was
         return False
 
 
@@ -126,11 +147,15 @@ class Hotkey:
         def seen(code, what, where):
             if code == 0:
                 key = ctypes.cast(where, ctypes.POINTER(_Key)).contents
+                if key.extra == OURS:
+                    return user32.CallNextHookEx(None, code, what, where)
                 down = what in (0x0100, 0x0104)
                 if self.keys.press(key.key, down, bool(key.flags & _INJECTED), time.monotonic()):
                     if down:
                         user32.PostThreadMessageW(self._id, 0x8000, 0, 0)
                     return 1
+                if down and key.key not in _OF:
+                    self.keys.presses += 1
             return user32.CallNextHookEx(None, code, what, where)
 
         proc = proc_type(seen)

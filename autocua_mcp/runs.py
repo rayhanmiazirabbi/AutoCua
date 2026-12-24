@@ -18,6 +18,74 @@ from mcp.types import CallToolResult
 from .core import AgentJob, BASE_DIR, DATA_DIR, ENV_FILE, JOBS_DIR, STATE, _tool_err, _tool_ok, mcp
 
 
+def begin(kwargs: dict[str, Any], api_key: str | None = None) -> dict[str, Any]:
+    """Start run_agent(**kwargs) in a process of its own. Gives the job's snapshot. Also for /control (control.py)."""
+    import AutoCua
+    from AutoCua.windows import safety
+
+    job_id = uuid.uuid4().hex[:12]
+    job_dir = JOBS_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    config_path = job_dir / "config.json"
+    result_path = job_dir / "result.json"
+    log_path = job_dir / "run.log"
+
+    config_path.write_text(
+        json.dumps({"base_dir": str(BASE_DIR), "kwargs": kwargs}, indent=2),
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["AutoCua_DATA_DIR"] = str(DATA_DIR)
+    env["AutoCua_ENV_FILE"] = str(ENV_FILE)
+    # The same AutoCua as this server's, first: the folder this package is in may hold the source of another.
+    homes = (Path(AutoCua.__file__).resolve().parents[1], Path(__file__).resolve().parents[1], env.get("PYTHONPATH"))
+    env["PYTHONPATH"] = os.pathsep.join(str(p) for p in homes if p)
+    if api_key:     # not in config.json, which stays on the disk
+        env["AUTOCUA_JOB_API_KEY"] = api_key
+
+    log_handle = open(log_path, "w", encoding="utf-8", errors="replace")
+    cmd = [
+        sys.executable,
+        "-m",
+        "autocua_mcp.agent_worker",
+        "--config",
+        str(config_path),
+        "--result",
+        str(result_path),
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(BASE_DIR),
+        env=env,
+        stdout=log_handle,
+        stderr=subprocess.STDOUT,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
+    )
+    safety.state.register(proc.pid, "job")     # a stop ends it
+    if safety.stopped():                    # it came while this one was started
+        proc.kill()
+    job = AgentJob(
+        job_id=job_id,
+        mode=kwargs["mode"],
+        provider=kwargs["provider"],
+        model=kwargs["model"],
+        task=kwargs["task"],
+        pid=proc.pid,
+        proc=proc,
+        log_path=log_path,
+        result_path=result_path,
+        config_path=config_path,
+        started_at=time.time(),
+        log_handle=log_handle,
+    )
+    with STATE.jobs_lock:
+        STATE.jobs[job_id] = job
+        return STATE.job_snapshot(job)
+
+
 @mcp.tool()
 async def agent_run_start(
     mode: str,
@@ -42,19 +110,9 @@ async def agent_run_start(
     Modes: 'computer use', 'computer use, daisy chain', 'coder', 'browser', 'mobile use, android', 'mobile use, ios' (macOS only).
     Poll with `agent_run_status(job_id)` and stop with `agent_run_stop(job_id)`.
     """
-    import AutoCua
-    from AutoCua.windows import safety
-
     try:
         if "ios" in mode.lower() and sys.platform != "darwin":
             return _tool_err("`mobile use, ios` requires macOS (Xcode/WebDriverAgent).")
-        job_id = uuid.uuid4().hex[:12]
-        job_dir = JOBS_DIR / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
-        config_path = job_dir / "config.json"
-        result_path = job_dir / "result.json"
-        log_path = job_dir / "run.log"
-
         kwargs: dict[str, Any] = {
             "mode": mode,
             "provider": provider,
@@ -84,62 +142,7 @@ async def agent_run_start(
             kwargs["app_build"] = app_build
         if extra_tasks:
             kwargs["extra_tasks"] = extra_tasks
-
-        config_path.write_text(
-            json.dumps({"base_dir": str(BASE_DIR), "kwargs": kwargs}, indent=2),
-            encoding="utf-8",
-        )
-
-        env = os.environ.copy()
-        env["PYTHONUNBUFFERED"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["AutoCua_DATA_DIR"] = str(DATA_DIR)
-        env["AutoCua_ENV_FILE"] = str(ENV_FILE)
-        # The same AutoCua as this server's, first: the folder this package is in may hold the source of another.
-        homes = (Path(AutoCua.__file__).resolve().parents[1], Path(__file__).resolve().parents[1], env.get("PYTHONPATH"))
-        env["PYTHONPATH"] = os.pathsep.join(str(p) for p in homes if p)
-        if api_key:     # not in config.json, which stays on the disk
-            env["AUTOCUA_JOB_API_KEY"] = api_key
-
-        log_handle = open(log_path, "w", encoding="utf-8", errors="replace")
-        cmd = [
-            sys.executable,
-            "-m",
-            "autocua_mcp.agent_worker",
-            "--config",
-            str(config_path),
-            "--result",
-            str(result_path),
-        ]
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(BASE_DIR),
-            env=env,
-            stdout=log_handle,
-            stderr=subprocess.STDOUT,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
-        )
-        safety.state.register(proc.pid, "job")     # a stop ends it
-        if safety.stopped():                    # it came while this one was started
-            proc.kill()
-        job = AgentJob(
-            job_id=job_id,
-            mode=mode,
-            provider=provider,
-            model=model,
-            task=task,
-            pid=proc.pid,
-            proc=proc,
-            log_path=log_path,
-            result_path=result_path,
-            config_path=config_path,
-            started_at=time.time(),
-            log_handle=log_handle,
-        )
-        with STATE.jobs_lock:
-            STATE.jobs[job_id] = job
-            snap = STATE.job_snapshot(job)
-        return _tool_ok({"ok": True, **snap})
+        return _tool_ok({"ok": True, **begin(kwargs, api_key)})
     except Exception as exc:
         return _tool_err(f"{type(exc).__name__}: {exc}")
 

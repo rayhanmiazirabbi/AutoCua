@@ -265,3 +265,178 @@ def test_the_window_and_the_guard_agree_on_the_name():
     from autocua_desktop.app import CONTROL
 
     assert CONTROL == guard.CONTROL
+
+
+# ---- voice
+
+@pytest.fixture
+def voice(api):
+    return api._watch.voice
+
+
+def fake(voice, monkeypatch, code):
+    """Voice is installed, and what it runs is this code."""
+    from autocua_desktop import voice as module
+
+    for name in module._NEEDS:
+        voice.folder.mkdir(parents=True, exist_ok=True)
+        (voice.folder / name).touch()
+    monkeypatch.setattr(type(voice), "python", property(lambda self: Path(sys.executable)))
+    quit_event = f"Local\\AutoCuaVoice-quit-test-{os.getpid()}"         # the real one would end the user's own voice
+    monkeypatch.setattr(module.config, "QUIT", quit_event)
+    code = code.replace("config.QUIT", repr(quit_event))
+    monkeypatch.setattr(voice, "_command", lambda *given, python=None: {
+        "args": [sys.executable, "-c", code, *given], "env": {**os.environ, "PYTHONPATH": str(ROOT)}, "cwd": str(voice.folder)})
+
+
+RUNS = """
+import os, sys, ctypes, psutil
+from pathlib import Path
+from autocua_voice import config
+k = ctypes.WinDLL("kernel32"); k.CreateEventW.restype = ctypes.c_void_p
+event = k.CreateEventW(None, False, False, config.QUIT)
+config.write(Path(config.RUNNING), {"pid": os.getpid(), "created": psutil.Process().create_time(), "mic": "M", "shortcut": config.load(Path("."))["shortcut"], "taken": False})
+k.WaitForSingleObject(ctypes.c_void_p(event), 20000)
+"""
+
+
+def until(check, most=10):
+    end = time.monotonic() + most
+    while not check():
+        assert time.monotonic() < end, "it did not happen in time"
+        time.sleep(0.05)
+
+
+def test_voice_settings_are_checked_and_kept(api, voice):
+    assert api.voice_set("mic", " Camo ")["ok"] and api.voice_set("shortcut", "alt+ctrl+f9")["ok"] and api.voice_set("strictness", "strict")["ok"]
+    now = api.state()["voice"]["settings"]
+    assert (now["mic"], now["shortcut"], now["strictness"], now["provider"]) == ("Camo", "Ctrl+Alt+F9", "strict", "anthropic")
+    for name, value in (("shortcut", "A"), ("strictness", "none"), ("mode", "x"), ("accept_programs", "yes"), ("model", "a\nb"), ("wake_word", "hey"), ("dictate_shortcut", "Ctrl+Alt+F9"), ("commands", [{"say": "stop", "do": "keys", "what": "F5"}]), ("mic", 3), ("other", "x")):
+        assert not api.voice_set(name, value)["ok"], name
+    assert api.voice_model("openai", "gpt-x")["ok"] and voice.look()["settings"]["model"] == "gpt-x" and not api.voice_model("x", "y")["ok"]
+    (voice.folder / "settings.json").write_text('{"model": 5, "mode": "browser", "x": 1}')
+    now = voice.look()["settings"]
+    assert now["model"] == "" and now["commands"] == [] and now["mode"] == "browser" and "x" not in now
+
+
+def test_voice_that_is_not_installed(api, voice):
+    assert voice.look()["state"] == "off" and not voice.look()["installed"]
+    for call in (api.voice_start, api.voice_enroll, api.voice_mics, api.voice_level):
+        assert call()["error"] == "Install Voice first."
+    assert api.voice_stop()["ok"] and api.voice_forget()["ok"] and api.voice_cancel()["ok"]
+
+
+def test_voice_runs_restarts_with_a_change_and_ends(api, voice, monkeypatch):
+    fake(voice, monkeypatch, RUNS)
+    try:
+        assert api.voice_start()["ok"] and api.state()["voice"]["state"] == "on"
+        first = voice._running()["pid"]
+        assert api.voice_start()["ok"] and voice._running()["pid"] == first
+        api.voice_set("mic", ""), api.voice_set("mode", "computer use")         # as it was
+        assert voice._running()["pid"] == first
+        assert api.voice_set("shortcut", "Ctrl+Alt+F9")["ok"]
+        assert voice._running()["pid"] != first and api.state()["voice"]["running"]["shortcut"] == "Ctrl+Alt+F9"
+    finally:
+        began = time.monotonic()
+        assert api.voice_stop()["ok"]
+    assert voice.look()["state"] == "off" and time.monotonic() - began < 4        # told, not killed
+
+
+def test_why_voice_did_not_start_is_told(api, voice, monkeypatch):
+    fake(voice, monkeypatch, "import sys; sys.exit('No microphone')")
+    assert api.voice_start()["error"] == "No microphone"
+
+
+def test_a_running_file_of_a_dead_process_does_not_count(voice):
+    voice.folder.mkdir(parents=True)
+    for told in ('{"pid": 4, "created": 1}', "{", "{}", json.dumps({"pid": os.getpid(), "created": 1})):
+        (voice.folder / "running.json").write_text(told)
+        assert voice.look()["state"] == "off"
+
+
+def test_enrolling_is_followed(api, voice, monkeypatch):
+    fake(voice, monkeypatch, """
+import json, sys, time
+for told in ({"what": "read", "number": 1, "of": 8, "sentence": "A b."}, {"what": "other", "heard": "C."}): print(json.dumps(told), flush=True)
+time.sleep(1); sys.exit("No sound from X" if "enroll" not in sys.argv else 0)""")
+    assert api.voice_enroll()["ok"]
+    until(lambda: voice.work.get("last"))
+    assert api.voice_work()["work"] == {"kind": "enroll", "state": "going", "number": 1, "of": 8, "sentence": "A b.", "last": "other", "heard": "C."}
+    for call in (api.voice_enroll, api.voice_start, lambda: api.voice_set("mic", "x"), api.voice_forget):
+        assert "Wait until" in call()["error"]
+    until(lambda: voice.work["state"] != "going")
+    assert voice.work["state"] == "done"
+
+
+def test_enrolling_that_fails_or_is_cancelled(api, voice, monkeypatch):
+    fake(voice, monkeypatch, "import sys; sys.exit('No sound from X')")
+    api.voice_enroll(), until(lambda: voice.work["state"] != "going")
+    assert voice.work["state"] == "failed" and voice.work["error"] == "No sound from X"
+    fake(voice, monkeypatch, "import time; time.sleep(30)")
+    api.voice_enroll(), api.voice_cancel()
+    assert voice.work["state"] == "cancelled"
+    until(lambda: voice._child.poll() is not None)
+    assert "error" not in voice.work
+
+
+def test_voice_comes_back_after_enrolling(api, voice, monkeypatch):
+    fake(voice, monkeypatch, "import sys\nif 'enroll' in sys.argv: sys.exit()\n" + RUNS)
+    api.voice_start()
+    first = voice._running()["pid"]
+    try:
+        assert api.voice_enroll()["ok"]
+        until(lambda: (now := voice._running()) and now["pid"] != first)
+    finally:
+        until(lambda: voice._running()), api.voice_stop()
+
+
+def test_voice_knows_who_is_enrolled(api, voice):
+    voice.folder.mkdir(parents=True)
+    path = voice.folder / "my_voice.json"
+    path.write_text('{"mic": "M", "made": "2026-12-24", "voices": [[1]]}')
+    assert voice.look()["enrolled"] == {"mic": "M", "made": "2026-12-24"}
+    assert api.voice_forget()["ok"] and voice.look()["enrolled"] is None and not path.exists()
+    path.write_text("{")
+    assert voice.look()["enrolled"]["bad"]
+
+
+def test_voice_texts_and_new_settings(api, voice):
+    from autocua_voice import config, history
+
+    history.History(voice.folder, "day").put("Hello there.", "chat")
+    assert api.voice_texts()["texts"][0]["text"] == "Hello there."
+    assert api.voice_set("dictate_names", [{"say": "auto cua", "write": "AutoCua"}])["ok"] and not api.voice_set("dictate_signs", [{"say": "", "write": ","}])["ok"]
+    assert api.voice_set("dictate_programs", [])["ok"] and voice.look()["usual"]["dictate_programs"] == config.DEFAULTS["dictate_programs"]
+    assert api.voice_forget_texts()["ok"] and api.voice_texts()["texts"] == []
+    history.History(voice.folder, "day").put("Hello there.", "chat")
+    assert api.voice_set("history", "off")["ok"] and not (voice.folder / history.FILE).exists()
+
+
+def test_a_model_rewrites_a_text(monkeypatch):
+    """With a provider that is a stub: a checkout would build AutoCua's Rust for the real one."""
+    import types
+
+    from autocua_mcp import control
+
+    asked, answers = [], ["<text>\nHello, Tom.\n</text>", [{"type": "text", "text": "In parts."}], None]
+
+    class Provider:
+        def send_request(self, messages, model):
+            asked.append((messages, model))
+            return {"choices": [{"message": {"content": answers.pop(0)}}]}
+    manager = types.SimpleNamespace(resolve_model_info=lambda provider, model: {"api_name": "real-" + model},
+                                    build_provider=lambda provider, model, info, tools, max_tokens: tools is None and Provider())
+    monkeypatch.setitem(sys.modules, "AutoCua.llm_provider", types.SimpleNamespace(llm_manager=manager))
+    monkeypatch.setattr(control, "ENV_FILE", Path("none"))
+    given = {"text": "hello tom", "instructions": "Correct it.", "provider": "ollama", "model": "m"}
+    assert control._rewrite(given) == {"text": "Hello, Tom."} and control._rewrite(given) == {"text": "In parts."}
+    (system, user), model = asked[0]
+    assert model == "real-m" and "Correct it." in system["content"] and "hello tom" in user["content"]
+    with pytest.raises(RuntimeError, match="no text"):
+        control._rewrite(given)
+    for wrong in ({"text": " "}, {"instructions": ""}, {"provider": "x"}):
+        with pytest.raises(ValueError):
+            control._rewrite({**given, **wrong})
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
+        control._rewrite({**given, "provider": "openai"})

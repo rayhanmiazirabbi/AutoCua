@@ -143,6 +143,7 @@ const PAGES = {
   tokens: { name: "Tokens", draw: tokensPage },
   connect: { name: "Connect a client", draw: connectPage, gap: true },
   screen: { name: "Agent Screen", draw: screen, dot: () => screens().some(x => x.turn === "user") ? "warn" : screens().length ? "live" : null },
+  voice: { name: "Voice", draw: voice, dot: () => S.voice?.state === "on" ? "live" : null },
   runs: { name: "Runs", draw: runs, dot: () => going().length ? "live" : null },
   activity: { name: "Activity", draw: activity },
   rules: { name: "Rules", draw: rules, gap: true },
@@ -576,9 +577,9 @@ function rules() {
     h("p.hint", "Rules hold back an agent that errs. They are no sandbox: with commands allowed, a command can do whatever you can. Ask me shows a question for 45 seconds, and no answer means no.")];
 }
 
+const PROVIDERS = { anthropic: "Anthropic", cerebras: "Cerebras", google: "Google Gemini", groq: "Groq", hcompany: "H Company", openai: "OpenAI", openrouter: "OpenRouter", perplexity: "Perplexity", requesty: "Requesty", together: "Together AI", aws: "AWS Bedrock", ollama: "Ollama address" };
 function keys() {
-  const box = h("div");
-  const NAMES = { anthropic: "Anthropic", cerebras: "Cerebras", google: "Google Gemini", groq: "Groq", hcompany: "H Company", openai: "OpenAI", openrouter: "OpenRouter", perplexity: "Perplexity", requesty: "Requesty", together: "Together AI", aws: "AWS Bedrock", ollama: "Ollama address" };
+  const box = h("div"), NAMES = PROVIDERS;
   const OTHER = { AWS_BEDROCK_REGION: "Bedrock region", VERTEX_PROJECT_ID: "Vertex project", VERTEX_LOCATION: "Vertex location", OLLAMA_API_KEY: "Ollama key", SPECSTREAM_API_KEY: "SpecStream search", SOFYA_API_KEY: "Sofya search", TELEGRAM_BOT_TOKEN: "Telegram bot", IOS_BUNDLE_ID_PREFIX: "iPhone bundle prefix" };
   const edit = k => {
     const title = NAMES[k.provider] || OTHER[k.name] || k.name, field = h("input", { type: k.secret ? "password" : "text", autocomplete: "off", spellcheck: "false", autofocus: true, value: k.secret ? "" : k.shown });
@@ -593,12 +594,264 @@ function keys() {
   return [head("Model keys", "Only for agents that run by themselves on this computer. Clients like Claude bring their own model."), box];
 }
 
+function voice() {
+  const v = () => S.voice || {}, set = (name, value) => ask("voice_set", name, value), given = name => v().settings?.[name], busy = () => v().work?.state === "going";
+  let mics = null, models = {};
+  const mic = h("select", { "aria-label": "Microphone", "data-k": "Microphone", onchange: async () => { try { await set("mic", mic.value); toast("Voice uses this microphone now"); } catch (e) { complain(e); } drawMics(); refresh(); } });
+  const drawMics = () => {
+    const now = given("mic") || "", names = (mics || []).map(m => m.name), usual = mics?.find(m => m.default);
+    mic.replaceChildren(h("option", { value: "" }, "Windows' default" + (usual ? `: ${usual.name}` : "")), ...names.map(n => h("option", { value: n }, n)));
+    if (now && !names.includes(now)) mic.append(h("option", { value: now }, `${now} (${mics ? "not connected" : "looking"})`));
+    mic.value = now;
+  };
+  const loadMics = async () => { mics = (await ask("voice_mics")).mics; drawMics(); };
+  const heard = h("div.hint", { role: "status" }, "Speak for three seconds, and see whether it hears you");
+  const LEVEL = { silent: ["No sound. Is it plugged in, switched on and not muted?", "bad"], quiet: ["Very quiet. Speak nearer, or turn it up in Windows.", "warn"], loud: ["Too loud. Turn it down in Windows.", "warn"], good: ["It hears you well.", "live"] };
+  const test = async () => { heard.replaceChildren("Speak now"); try { const t = await ask("voice_level"), [text, kind] = LEVEL[t.said]; heard.replaceChildren(tag(text, kind, true)); } catch (e) { heard.replaceChildren("It could not be tested"); throw e; } };
+
+  const newShortcut = (which = "shortcut") => {
+    let keys = "";
+    const field = h("input", { type: "text", readonly: true, autofocus: true, placeholder: "Press the keys", "aria-label": "New shortcut" });
+    field.addEventListener("keydown", e => {
+      if (e.key === "Tab" || (e.key === "Escape" && !e.ctrlKey && !e.altKey)) return;
+      e.preventDefault();
+      const last = e.code === "Space" ? "Space" : /^Key[A-Z]$/.test(e.code) ? e.code[3] : /^Digit\d$/.test(e.code) ? e.code[5] : /^F\d+$/.test(e.code) ? e.code : "";
+      const held = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(Boolean);
+      keys = last ? [...held, last].join("+") : "";
+      field.value = keys || [...held, ""].join("+");
+    });
+    dialog(false, h("h2", "New shortcut"), h("p", "Ctrl, Alt or Win, and then Space, a letter, a digit or an F key."), h("label.field", h("span", "Shortcut"), field),
+      h("div.actions", h("button.btn", { type: "button", onclick: () => shut() }, "Cancel"), btn("Save", async () => {
+        if (!keys) throw new Error("Press the keys first.");
+        const told = await set(which, keys); shut();
+        toast(told.taken ? `Another program uses ${keys} too. It does not get it while Voice is on.` : `${keys} is the shortcut now`, told.taken);
+      }, "main")));
+  };
+
+  const enroll = async () => {
+    const LAST = { nothing: "Nothing was heard. Read it once more.", short: "That was too short. Read it once more.", good: "Good. The next one:", odd: "Some sentences sounded unlike the others. Read these again." };
+    const count = h("p", "Starting"), sentence = h("div.read", { "aria-live": "assertive" }), last = h("p.hint", { role: "status" });
+    if (!await sure("Have Voice know you", "You read eight sentences aloud, in a quiet room and with the microphone you will use. Begin when a sentence is shown; the next one comes by itself. Only numbers that describe your voice are kept, on this computer. No sound is.", "Begin", "main")) return;
+    await ask("voice_enroll");
+    const leaveIt = h("button.btn", { type: "button", onclick: () => shut() }, "Cancel");
+    let open = true;
+    dialog(false, h("h2", "Read aloud"), count, sentence, last, h("div.actions", leaveIt)).then(() => { open = false; return ask("voice_cancel"); }).then(refresh, complain);
+    while (open) {
+      const { work: w } = await ask("voice_work");
+      if (w.number) count.textContent = `Sentence ${w.number} of ${w.of}`;
+      if (sentence.textContent !== (w.sentence || "")) sentence.textContent = w.sentence || "";
+      last.textContent = w.last === "other" ? `Heard: ${w.heard} Read the sentence above.` : LAST[w.last] || "";
+      if (w.state !== "going") {
+        count.textContent = w.state === "done" ? "Voice knows you now, and does what you say." : "It did not work, and nothing was saved.";
+        sentence.textContent = ""; last.textContent = w.error || ""; leaveIt.textContent = "Close";
+        break;
+      }
+      await new Promise(r => setTimeout(r, 250));
+    }
+  };
+
+  const install = () => {
+    const w = v().work?.kind === "install" ? v().work : null, tools = Object.entries(v().tools || {}).filter(([, there]) => !there).map(([n]) => n === "cargo" ? "Rust" : "Git");
+    return card("Voice is not installed yet", "It fetches the speech recognition TinyASR (75 MB with its models for English and Bengali, GPL-3.0) from GitHub and builds it here, a speaker model (28 MB), and Python packages for sound. All of it goes into AutoCua's data folder.",
+      tools.length > 0 && h("p", `First install ${tools.join(" and ")}, then start this app again.`),
+      w?.state === "failed" && h("pre", w.error), w?.state === "going" && h("p", { role: "status" }, `${w.step || "Starting"}...`),
+      h("div.actions", w?.state === "going" ? btn("Cancel", () => ask("voice_cancel")) : btn("Install", () => ask("voice_install"), "main", { disabled: tools.length > 0 })));
+  };
+
+  // The user's own commands
+  const DOES = { open: ["Open", "Program, file, folder or web address", "https://www.youtube.com"], keys: ["Press keys", "Keys", "Ctrl+Shift+T, Volume Up, Play"], type: ["Type a text", "Text", "Best regards"],
+    run: ["Run a command line", "Command line", "shutdown /s /t 60"], agent: ["Give an agent a task", "Task", "Write the daily report"] };
+  const command = (at = -1) => {
+    const all = given("commands") || [], was = all[at] || { say: "", do: "open", what: "", ask: false };
+    const say = h("input", { type: "text", value: was.say, autofocus: true, placeholder: "play music, music please", spellcheck: "false" });
+    const does = h("select", { onchange: () => label() }, Object.entries(DOES).map(([value, [text]]) => h("option", { value }, text)));
+    const name = h("span"), what = h("input", { type: "text", value: was.what, spellcheck: "false" }), first = h("input", { type: "checkbox" });
+    const label = () => { name.textContent = DOES[does.value][1]; what.placeholder = DOES[does.value][2]; };
+    does.value = was.do; first.checked = was.ask; label();
+    dialog(false, h("h2", at < 0 ? "New command" : "Change the command"), h("label.field", h("span", "When you say"), say),
+      h("p.hint", "Separate several ways to say it by commas. A * stands for any words, and a * below takes them: \"search for *\" with https://www.google.com/search?q=*"),
+      h("label.field", h("span", "Voice will"), does), h("label.field", name, what), h("label.check", first, "Ask me first"),
+      h("div.actions", h("button.btn", { type: "button", onclick: () => shut() }, "Cancel"), btn("Save", async () => {
+        const made = { say: say.value, do: does.value, what: what.value, ask: first.checked };
+        await set("commands", at < 0 ? [...all, made] : all.map((one, i) => i === at ? made : one)); shut(); toast("Saved");
+      }, "main")));
+  };
+  const commands = () => {
+    const all = given("commands") || [];
+    return [all.length ? all.map((one, i) => row(one.say, `${DOES[one.do][0]}: ${one.what}${one.ask ? " (asks first)" : ""}`, btn("Change", () => command(i), "quiet", { "aria-label": `Change ${one.say}`, "data-k": `Change ${one.say}` }),
+      btn("Remove", async () => { await set("commands", all.filter((_, n) => n !== i)); toast("Removed"); }, "quiet", { "aria-label": `Remove ${one.say}`, "data-k": `Remove ${one.say}` }))) : h("p.empty", "None yet"),
+      h("div.actions", btn("Add a command", () => command()))];
+  };
+
+  const wakeWord = () => {
+    const word = h("input", { type: "text", value: given("wake_word"), "aria-label": "Wake word", "data-k": "Wake word", spellcheck: "false", onchange: async () => { try { await set("wake_word", word.value); toast("Saved"); } catch (e) { complain(e); word.value = given("wake_word"); } refresh(); } });
+    return row("Listen for a wake word", `Say it, then what to do, in one go: "${given("wake_word")}, open Chrome". Common words are heard best. The microphone is open all the time for it; the sound stays on this computer and is not kept.${v().enrolled ? "" : " Until your voice is enrolled, anyone in the room, or a television, can say it."}`,
+      word, toggle("Listen for a wake word", given("wake"), x => set("wake", x)));
+  };
+  const choose = (label, name, options) => {
+    const box = h("select", { "aria-label": label, "data-k": label, onchange: async () => { try { await set(name, box.value); toast("Saved"); } catch (e) { complain(e); box.value = given(name); } refresh(); } }, options.map(([value, text]) => h("option", { value }, text)));
+    box.value = given(name);
+    return box;
+  };
+  const language = () => {
+    const now = given("language"), missing = !v().languages && ["auto", "bn"].includes(now), w = v().work?.kind === "languages" ? v().work : null;
+    return [row("You speak", now === "auto" ? "It hears which one it is, phrase by phrase, and uses the model for it. What you say stays on this computer." : "Only this language is recognized",
+        choose("Language", "language", [["auto", "English or Bengali"], ["en", "English"], ["bn", "Bengali"], ["ru", "Russian"], ["uk", "Ukrainian"]])),
+      (missing || w?.state === "going" || w?.state === "failed") && row("Bengali is not installed yet", w?.state === "going" ? `${w.step || "Starting"}...` : w?.state === "failed" ? w.error : now === "auto" ? "Until then only English is recognized. It is 40 MB, from GitHub." : "Voice cannot start in Bengali without it. It is 40 MB, from GitHub.",
+        w?.state === "going" ? btn("Cancel", () => ask("voice_cancel")) : btn("Install Bengali", () => ask("voice_languages"), "main"))];
+  };
+
+  const same = name => JSON.stringify(given(name)) === JSON.stringify(v().usual?.[name]);
+  const bringBack = (text, name) => btn(text, async () => { if (await sure(`${text}?`, "Yours are replaced.", "Bring back")) { await set(name, v().usual[name]); toast("Saved"); } }, "quiet");
+
+  // Lists of "written = said, or said"
+  const pairs = (name, title, hint, example) => {
+    const all = given(name) || [], area = h("textarea", { rows: 12, spellcheck: "false", placeholder: example, "aria-label": title, autofocus: true });
+    area.value = all.map(one => one.write + (one.say ? ` = ${one.say}` : "")).join("\n");
+    dialog(false, h("h2", title), h("p.hint", hint), area, h("div.actions", h("button.btn", { type: "button", onclick: () => shut() }, "Cancel"), btn("Save", async () => {
+      await set(name, area.value.split("\n").filter(line => line.trim()).map(line => { const at = line.indexOf("="); return at < 0 ? { write: line.trim(), say: "" } : { write: line.slice(0, at).trim(), say: line.slice(at + 1).trim() }; }));
+      shut(); toast("Saved");
+    }, "main")));
+  };
+  const wordings = () => {
+    const names = given("dictate_names") || [], signs = given("dictate_signs") || [];
+    return [row("Names and special words", names.length ? names.slice(0, 8).map(one => one.write).join(", ") + (names.length > 8 ? ` and ${names.length - 8} more` : "") : "People, places and terms that Voice mishears. It listens for them, and writes them your way.",
+        btn(names.length ? "Change" : "Add", () => pairs("dictate_names", "Names and special words", "One on each line, as you write it. After = what Voice hears instead, if you have seen that.", "Rayhan\nAutoCua = auto cua, otto qua"), "", { "data-k": "Names", "aria-label": "Names and special words" })),
+      row("Spoken signs and emoji", signs.length ? `${signs.length} of them: say "comma", "question mark" or "smiley emoji". Say "the word comma" to get the word.` : "None",
+        !same("dictate_signs") && bringBack("Bring back the usual signs", "dictate_signs"), btn("Change", () => pairs("dictate_signs", "Spoken signs and emoji", "One on each line: the sign, then = and what you say for it. Several ways are separated by commas.", ", = comma"), "", { "data-k": "Signs", "aria-label": "Spoken signs and emoji" })),
+      row("Correct by voice", "\"Replace Tom with Jim\", \"change five to six\", \"delete the last two words\", \"capitalize that\". Only for what you dictated just now; anything else is typed.", toggle("Correct by voice", given("dictate_edits"), x => set("dictate_edits", x)))];
+  };
+  const rewriting = () => [
+    row("Before each text is sent", given("model") && v().key ? "The text goes to your model's provider. If that fails, nothing is sent until you say it again. You can also say \"fix that\" or \"translate to English\" at any time." : "This needs a model and its key, under Agents, and the MCP server. Until then \"fix that\" and the like only tell you so.",
+      choose("Before each text is sent", "dictate_polish", [["off", "Leave it as it is"], ...Object.entries(HOW)]))];
+  const program = (at = -1) => {
+    const all = given("dictate_programs") || [], was = all[at] || { app: "", send: "Enter", line: "Shift+Enter", when: "", polish: "" };
+    const app = h("input", { type: "text", value: was.app, autofocus: true, placeholder: "slack, teams", spellcheck: "false" }), send = h("input", { type: "text", value: was.send, placeholder: "Enter", spellcheck: "false" }), line = h("input", { type: "text", value: was.line, placeholder: "Shift+Enter", spellcheck: "false" });
+    const when = h("select", null, [["", "As everywhere"], ["release", "After a phrase"], ["live", "While I speak"]].map(([value, text]) => h("option", { value }, text)));
+    const polish = h("select", null, [["", "As everywhere"], ["off", "Leave it as it is"], ...Object.entries(HOW)].map(([value, text]) => h("option", { value }, text)));
+    when.value = was.when; polish.value = was.polish;
+    dialog(false, h("h2", at < 0 ? "New program" : "Change the program"), h("label.field", h("span", "Program"), app), h("p.hint", "The name of its file, as Task Manager shows it: winword.exe, chrome.exe. Several are separated by commas."),
+      h("label.field", h("span", "\"Send\" presses"), send), h("label.field", h("span", "\"New line\" presses"), line), h("label.field", h("span", "It types"), when), h("label.field", h("span", "Before a text is sent"), polish),
+      h("div.actions", h("button.btn", { type: "button", onclick: () => shut() }, "Cancel"), btn("Save", async () => {
+        const made = { app: app.value, send: send.value, line: line.value, when: when.value, polish: polish.value };
+        await set("dictate_programs", at < 0 ? [...all, made] : all.map((one, i) => i === at ? made : one)); shut(); toast("Saved");
+      }, "main")));
+  };
+  const programs = () => {
+    const all = given("dictate_programs") || [];
+    return [all.length ? all.map((one, i) => row(one.app, [`Send: ${one.send || "Enter"}`, `new line: ${one.line || "Shift+Enter"}`, one.when && (one.when === "live" ? "types while you speak" : "types after a phrase"), one.polish && (HOW[one.polish] || "no rewriting")].filter(Boolean).join(", "),
+        btn("Change", () => program(i), "quiet", { "aria-label": `Change ${one.app}`, "data-k": `Change program ${one.app}` }), btn("Remove", async () => { await set("dictate_programs", all.filter((_, n) => n !== i)); toast("Removed"); }, "quiet", { "aria-label": `Remove ${one.app}`, "data-k": `Remove program ${one.app}` }))) : h("p.empty", "None. It is the same everywhere."),
+      h("div.actions", !same("dictate_programs") && bringBack("Bring back the usual programs", "dictate_programs"), btn("Add a program", () => program()))];
+  };
+  const texts = () => {
+    const list = h("div"), kept = given("history") !== "off";
+    const load = async () => {
+      const all = (await ask("voice_texts")).texts;
+      list.replaceChildren(...(all.length ? [...all.slice(0, 20).map(one => row(one.text.length > 160 ? one.text.slice(0, 160) + "..." : one.text, [new Date(one.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), one.program].filter(Boolean).join(", "),
+        btn("Copy", async () => { await ask("copy", one.text); toast("Copied"); }, "quiet"))), h("div.actions", btn("Delete all", async () => { if (await sure("Delete what you dictated?", "The texts kept here are deleted. What you typed with them elsewhere stays.", "Delete")) { await ask("voice_forget_texts"); await load(); } }, "quiet"), btn("Look again", load))] : [h("p.empty", "Nothing yet"), h("div.actions", btn("Look again", load))]));
+    };
+    if (kept) load().catch(complain);
+    return [row("Keep my texts", "So that a text that got lost can be had again. They are in a plain file on this computer, with anything private you dictated. Off deletes them.", choose("Keep my texts", "history", [["off", "Off"], ["day", "For a day"], ["week", "For a week"], ["month", "For a month"]])), kept && list];
+  };
+
+  // Words that do something while dictating
+  const WORD = { send: "Send: press Enter", undo: "Take back the last phrase", clear: "Take back all that was dictated", line: "New line", paragraph: "New paragraph", copy: "Copy all that was dictated", close: "Stop listening", keys: "Press keys", type: "Type a text", rewrite: "Rewrite with a model" };
+  const HOW = { fix: "Correct grammar and spelling", formal: "Make it formal", friendly: "Make it friendly", shorter: "Make it shorter", english: "Translate to English", bengali: "Translate to Bengali" };
+  const word = (at = -1) => {
+    const all = given("dictate_words") || [], was = all[at] || { say: "", do: "send", what: "" };
+    const say = h("input", { type: "text", value: was.say, autofocus: true, placeholder: "send, send it", spellcheck: "false" });
+    const does = h("select", { onchange: () => label() }, Object.entries(WORD).map(([value, text]) => h("option", { value }, text)));
+    const name = h("span"), what = h("textarea", { rows: 3, spellcheck: "false" }), more = h("label.field", name, what), tip = h("p.hint");
+    what.value = HOW[was.what] && was.do === "rewrite" ? HOW[was.what] : was.what;
+    const TELL = { keys: ["Keys", "Tab, Ctrl+B", ""], type: ["Text", "Hi {name}, thank you for your order of {date}.", "Voice asks for each {blank}: say its text. {date}, {time} and {clipboard} fill themselves."],
+      rewrite: ["What the model shall do", "Make it sound like a news headline", "All you dictated since the last send goes to the model chosen under Agents. \"Undo\" brings the old text back."] };
+    const label = () => { const [title, example, hint] = TELL[does.value] || []; more.hidden = tip.hidden = !title; name.textContent = title || ""; what.placeholder = example || ""; tip.textContent = hint || ""; };
+    does.value = was.do; label();
+    dialog(false, h("h2", at < 0 ? "New word" : "Change the word"), h("label.field", h("span", "When you say"), say),
+      h("p.hint", "Separate several ways to say it by commas, in any language. It counts when you say it alone or as a sentence of its own, so \"send the file\" is still typed."),
+      h("label.field", h("span", "Voice will"), does), more, tip,
+      h("div.actions", h("button.btn", { type: "button", onclick: () => shut() }, "Cancel"), btn("Save", async () => {
+        const made = { say: say.value, do: does.value, what: does.value === "rewrite" ? Object.keys(HOW).find(k => HOW[k] === what.value.trim()) || what.value : what.value };
+        await set("dictate_words", at < 0 ? [...all, made] : all.map((one, i) => i === at ? made : one)); shut(); toast("Saved");
+      }, "main")));
+  };
+  const words = () => {
+    const all = given("dictate_words") || [], usual = same("dictate_words");
+    return [all.length ? all.map((one, i) => row(one.say, WORD[one.do] + (one.what ? `: ${one.do === "rewrite" && HOW[one.what] || one.what}` : ""), btn("Change", () => word(i), "quiet", { "aria-label": `Change ${one.say}`, "data-k": `Change word ${one.say}` }),
+      btn("Remove", async () => { await set("dictate_words", all.filter((_, n) => n !== i)); toast("Removed"); }, "quiet", { "aria-label": `Remove ${one.say}`, "data-k": `Remove word ${one.say}` }))) : h("p.empty", "None. Everything you say is typed."),
+      h("div.actions", !usual && bringBack("Bring back the usual words", "dictate_words"), btn("Add a word", () => word()))];
+  };
+
+  const dictation = () => {
+    const keys = given("dictate_shortcut");
+    return [row(keys || "Off", !keys ? "Choose a shortcut to turn it on" : v().running?.dictate_taken ? "Another program uses it too, and does not get it while Voice is on" : "Hold it while you speak. Or tap it: then it stays open, and you can speak phrase after phrase.",
+      keys && btn("Turn off", async () => { await set("dictate_shortcut", ""); }, "quiet"), btn(keys ? "Change" : "Choose", () => newShortcut("dictate_shortcut"), "", { "data-k": "Change dictation" })),
+      row("When it types", given("dictate_when") === "live" ? "Words appear as you speak, and are corrected when they were misheard" : "Each phrase when you have finished it", pick("When it types", [["release", "After a phrase"], ["live", "While I speak"]], given("dictate_when"), x => set("dictate_when", x))),
+      row("When it stops listening, after a tap", `${given("dictate_close") === "never" ? "It listens" : "It listens until you have been quiet for so long, or"} until you say a word for it, press Esc or press ${keys || "the shortcut"} again. The microphone is open until then.`,
+        choose("When it stops listening", "dictate_close", [["never", "Only when I say so"], ["3", "3 seconds quiet"], ["10", "10 seconds quiet"], ["30", "30 seconds quiet"], ["60", "1 minute quiet"], ["300", "5 minutes quiet"]])),
+      row("Press Enter at the end", "When it stops listening, not after each phrase", toggle("Press Enter at the end", given("dictate_enter"), x => set("dictate_enter", x))),
+      row("Copy the text too", "It replaces what is on the clipboard", toggle("Copy the text too", given("dictate_copy"), x => set("dictate_copy", x))),
+      row("Type a space after it", "So that the next words do not stick to these.", toggle("Type a space after it", given("dictate_space"), x => set("dictate_space", x)))];
+  };
+
+  const provider = () => {
+    const none = !given("model"), now = none ? "" : given("provider"), list = h("datalist", { id: "voice-models" }, (models[now] || []).map(m => h("option", { value: m })));
+    const who = h("select", { "aria-label": "Provider", "data-k": "Provider", onchange: async () => { try { await (who.value ? ask("voice_model", who.value, models[who.value]?.[0] || given("model") || "model") : set("model", "")); } catch (e) { complain(e); } refresh(); } },
+      h("option", { value: "" }, "None, only commands"), Object.entries(PROVIDERS).map(([key, name]) => h("option", { value: key }, key === "ollama" ? "Ollama" : name)));
+    who.value = now;
+    const which = h("input", { type: "text", list: "voice-models", value: given("model"), "aria-label": "Model", "data-k": "Model", spellcheck: "false", onchange: async () => { try { await set("model", which.value); toast("Saved"); } catch (e) { complain(e); which.value = given("model"); } refresh(); } });
+    return [row("Model", none ? "Without a model Voice does only what is a command. Nothing leaves this computer." : v().key ? "The text of a task goes to it. Your speech stays on this computer." : "There is no key for this provider, so only commands work.", !none && !v().key && btn("Add a key", () => go("keys")), who, !none && which, list),
+      !none && row("What kind of agent", null, pick("Agent", [["computer use", "Whole computer"], ["browser", "Browser"], ["coder", "Coder"]], given("mode"), x => set("mode", x))),
+      !none && row("Ask before an agent starts", "By certain words, like send, delete, buy or install. It can miss another way to say it.", pick("Ask first", [["risky", "For risky tasks"], ["always", "Always"]], given("ask_first"), x => set("ask_first", x))),
+      !none && row("Say the answer aloud", "When an agent has finished, by a voice of Windows. It is quiet as soon as you speak to it.", toggle("Say the answer aloud", given("aloud"), x => set("aloud", x)))];
+  };
+
+  const drawn = live(() => [v().state === "missing", v().installed, !v().installed && [v().work, v().tools]], () => {
+    if (v().state === "missing") return h("p.empty", "This installation has no voice package.");
+    if (!v().state) return h("p.empty", "Looking");
+    if (!v().installed) return install();
+    drawMics();
+    loadMics().catch(complain);
+    ask("voice_models").then(t => { models = t.models; }).catch(complain);
+    return [
+      card("Your voice", null, live(() => v().enrolled, () => {
+        const e = v().enrolled;
+        return row(!e ? "Any voice counts" : e.bad ? "The enrolled voice cannot be read" : "Voice knows you", !e ? "Enroll yours, and another one is asked about first" : e.bad ? "Enroll again. Until then it does not start." : `Enrolled ${e.made} with ${e.mic}`,
+          e && btn("Forget", async () => { if (await sure("Forget your voice?", "Then any voice can give commands and start agents, until you enroll again.", "Forget")) { await ask("voice_forget"); toast("Your voice is forgotten"); } }, "quiet"), btn(e ? "Enroll again" : "Enroll", enroll, e ? "" : "main"));
+      }), live(() => given("strictness"), () => row("How much a voice must be like yours", "Another voice is shown with a question, and Enter uses it. No setting makes this a lock: a recording of you can pass.",
+        pick("Strictness", [["relaxed", "Relaxed"], ["normal", "Normal"], ["strict", "Strict"]], given("strictness"), x => set("strictness", x))))),
+      card("Microphone and shortcut", null, live(() => given("wake"), () => h("p.hint", given("wake") ? "Open all the time, for the wake word" : "Open only while it listens")), row("Microphone", null, mic, btn("Look again", loadMics, "quiet")),
+        h("div.row", h("div.grow", h("b", "Test"), heard), btn("Test", test)),
+        live(() => [given("shortcut"), v().running?.taken], () => row(given("shortcut"), v().running?.taken ? "Another program uses it too, and does not get it while Voice is on" : "Hold it and speak, or tap it and speak. Esc cancels.", btn("Change", () => newShortcut()))),
+        live(() => given("accept_programs"), () => row("Take the shortcut from programs", "Some remote desktops need it. Agents can then press it too, and answer Voice's questions.", toggle("Take the shortcut from programs", given("accept_programs"), async on => {
+          if (on && !await sure("Let programs press the shortcut?", "An agent could then open the microphone, and say yes to what Voice asks you.", "Allow")) throw new Error("Nothing was changed");
+          await set("accept_programs", on); })))),
+      card("Language", null, live(() => [given("language"), v().languages, v().work?.kind === "languages" && v().work], language)),
+      card("Glow", null, live(() => given("glow"), () => row("Light up the edges of the screen", "While it listens, moving with your voice. Blue for commands, green for dictation, orange for a question. Screenshots do not show it.", pick("Glow", [["off", "Off"], ["slight", "Slight"], ["strong", "Strong"]], given("glow"), x => set("glow", x))))),
+      card("Wake word", null, live(() => [given("wake"), given("wake_word"), !!v().enrolled], wakeWord)),
+      card("Dictation", "Types what you say where the cursor is, in any program.", live(() => [given("dictate_shortcut"), given("dictate_when"), given("dictate_enter"), given("dictate_copy"), given("dictate_space"), given("dictate_close"), v().running?.dictate_taken], dictation)),
+      card("Words while you dictate", "Say one alone, or as a sentence of its own, and it is done and not typed.", live(() => given("dictate_words"), words)),
+      card("Names and signs", "How words are written that you say.", live(() => [given("dictate_names"), given("dictate_signs"), given("dictate_edits")], wordings)),
+      card("Rewriting", "A model corrects, changes or translates what you dictated.", live(() => [given("dictate_polish"), given("model"), v().key], rewriting)),
+      card("Programs", "What dictation does differently in some of them.", live(() => given("dictate_programs"), programs)),
+      card("What you dictated", null, live(() => given("history"), texts)),
+      card("Your commands", "Your words, and what they do. They work without a model.", live(() => given("commands"), commands)),
+      card("Agents", "What is not a command goes to an agent, which needs the MCP server to run.", live(() => [on(), S.control?.voice], () => !on() ? row("The server is off", null, btn("Start server", startServer)) : !S.control?.voice ? row("The server that runs is an older version", "It cannot start agents by voice. Restart it.", btn("Restart", () => stopServer(true))) : null),
+        live(() => [given("provider"), given("model"), given("mode"), given("ask_first"), given("aloud"), v().key, Object.keys(models).length], provider)),
+      card("What you can say", null, [["Stop", "Stops every agent, from any voice. Only you can let them act again, here or at the icon by the clock."], ["Status", "What is at work"], ["Cancel", "Ends the agent that voice started"], ["Open Chrome", "Opens a program of the Start menu"], ["Find the newest invoice on my desktop", "Anything else: an agent does it, if a model is set"]].map(([a, b]) => row(a, b))),
+      card("Start", null, live(() => S.settings?.voice_with_app, () => row("Start Voice with this app", "It goes on when this app ends", toggle("Start Voice with this app", S.settings?.voice_with_app, x => ask("set", "voice_with_app", x))))),
+    ];
+  });
+  return [head("Voice", "Speak, and AutoCua does it.", live(() => [v().state, v().installed, busy()], () => v().state === "on" ? [tag("On", "live", true), btn("Stop voice", async () => { await ask("voice_stop"); toast("Voice is off"); }, "danger")]
+    : v().installed && btn("Start voice", async () => { await ask("voice_start"); toast(`Voice is on: ${given("shortcut")}`); }, "main", { disabled: busy() }))), drawn];
+}
+
 function logs() {
   let which = "server";
   const text = h("pre.log", "Reading"), where = h("p.hint");
-  const load = async () => { const told = await ask("log", which), end = text.scrollHeight - text.scrollTop - text.clientHeight < 40; const said = told.text || "Empty. A server that was not started here writes its log elsewhere."; if (text.textContent !== said) { text.textContent = said; if (end) text.scrollTop = text.scrollHeight; } where.textContent = told.path; };
+  const load = async () => { const told = await ask("log", which), end = text.scrollHeight - text.scrollTop - text.clientHeight < 40; const said = told.text || (which === "server" ? "Empty. A server that was not started here writes its log elsewhere." : which === "voice" ? "Empty. Only trouble is written here, never what you said." : "Empty."); if (text.textContent !== said) { text.textContent = said; if (end) text.scrollTop = text.scrollHeight; } where.textContent = told.path; };
   every(2000, load);
-  return [head("Logs", null, pick("Log", [["server", "Server"], ["tunnel", "Tunnel"], ["app", "This app"]], which, async v => { which = v; text.textContent = ""; await load(); text.scrollTop = text.scrollHeight; }), btn("Copy", async () => { await ask("copy", text.textContent); toast("Copied"); }), btn("Open folder", () => ask("open", "logs"))), text, where];
+  return [head("Logs", null, pick("Log", [["server", "Server"], ["tunnel", "Tunnel"], ["voice", "Voice"], ["app", "This app"]], which, async v => { which = v; text.textContent = ""; await load(); text.scrollTop = text.scrollHeight; }), btn("Copy", async () => { await ask("copy", text.textContent); toast("Copied"); }), btn("Open folder", () => ask("open", "logs"))), text, where];
 }
 
 function settings() {

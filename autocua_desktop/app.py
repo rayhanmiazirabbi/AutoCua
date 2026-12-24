@@ -118,6 +118,10 @@ class App:
                 self.tell("AutoCua", told.get("error") or told["note"])
         else:                               # one that runs already is left to whoever started it
             self.watch.look()
+        if self.home.settings["voice_with_app"]:
+            told = self.api.voice_start()
+            if not told["ok"]:
+                self.tell("AutoCua Voice", told["error"])
 
     def _made(self) -> None:
         try:
