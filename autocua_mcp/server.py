@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import hmac
+import logging
 import os
 import secrets
 
@@ -16,8 +16,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 from . import __version__ as MCP_WRAPPER_VERSION
 from . import agent_screen, android, apps, browser, desktop, elements, files, jobs, printing, resources, runs, shell_web, status  # noqa: F401  their tools
 from . import transfer, user, windows  # noqa: F401
-from . import gate
-from .core import logger, mcp
+from . import control, gate
+from .core import DATA_DIR, ENV_FILE, logger, mcp
+from .tokens import Gatekeeper
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -48,10 +49,18 @@ async def root_info(_request: Request) -> Response:
     return HTMLResponse(html)
 
 
+class _Quiet(logging.Filter):
+    """The desktop app looks every two seconds: that is not worth a line in the log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        told = record.args if isinstance(record.args, tuple) and len(record.args) == 5 else None
+        return not (told and told[1] == "GET" and str(told[2]).startswith(("/health", "/control/")) and told[4] == 200)
+
+
 class BearerAuthAndCorsMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, token: str | None, allow_unauth: bool = False):
+    def __init__(self, app, gatekeeper: Gatekeeper, allow_unauth: bool = False):
         super().__init__(app)
-        self._token = token or ""
+        self._gatekeeper = gatekeeper
         self._allow_unauth = allow_unauth
 
     def _add_cors(self, resp: Response) -> Response:
@@ -68,7 +77,9 @@ class BearerAuthAndCorsMiddleware(BaseHTTPMiddleware):
             return self._add_cors(Response(status_code=204))
 
         path = request.url.path
-        if path in ("/health", "/") or self._allow_unauth or not self._token:
+        if path == "/control" or path.startswith("/control/"):      # its own key, and no other page may read it: no CORS
+            return control.refusal(request) or await call_next(request)
+        if path in ("/health", "/") or self._allow_unauth:
             resp = await call_next(request)
             return self._add_cors(resp)
 
@@ -79,7 +90,7 @@ class BearerAuthAndCorsMiddleware(BaseHTTPMiddleware):
         if not provided:
             provided = (request.headers.get("x-api-key") or "").strip()
 
-        if not provided or not hmac.compare_digest(provided.encode("utf-8"), self._token.encode("utf-8")):
+        if self._gatekeeper.whose(provided) is None:
             return self._add_cors(
                 JSONResponse(
                     {
@@ -100,6 +111,7 @@ def create_http_app(host: str = "127.0.0.1", allow_unauth: bool = False, statele
         token = secrets.token_urlsafe(32)
         os.environ["AUTOCUA_MCP_TOKEN"] = token
         logger.warning("AUTOCUA_MCP_TOKEN was not set; generated an ephemeral token for this run.")
+    gatekeeper = Gatekeeper(DATA_DIR, token, ENV_FILE)
 
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     app = mcp.streamable_http_app(
@@ -111,10 +123,10 @@ def create_http_app(host: str = "127.0.0.1", allow_unauth: bool = False, statele
     )
     app.add_middleware(
         BearerAuthAndCorsMiddleware,
-        token=token,
+        gatekeeper=gatekeeper,
         allow_unauth=allow_unauth,
     )
-    return app
+    return app, gatekeeper
 
 
 def main() -> None:
@@ -122,7 +134,8 @@ def main() -> None:
     parser.add_argument("--transport", choices=["streamable-http", "stdio"], default="streamable-http")
     parser.add_argument("--host", default=os.environ.get("AUTOCUA_MCP_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("AUTOCUA_MCP_PORT", "8765")))
-    parser.add_argument("--stateful", action="store_true", help="Use stateful MCP HTTP sessions instead of stateless mode")
+    parser.add_argument("--stateful", action="store_true", default=os.environ.get("AUTOCUA_MCP_STATEFUL") == "1",
+                        help="Use stateful MCP HTTP sessions instead of stateless mode")
     parser.add_argument("--allow-unauth", action="store_true", help="Disable bearer token auth (not recommended with ngrok)")
     args = parser.parse_args()
 
@@ -137,7 +150,7 @@ def main() -> None:
 
     files.start()
     allow_unauth = args.allow_unauth or os.environ.get("AUTOCUA_MCP_ALLOW_UNAUTH") == "1"
-    app = create_http_app(host=args.host, allow_unauth=allow_unauth, stateless=not args.stateful)
+    app, gatekeeper = create_http_app(host=args.host, allow_unauth=allow_unauth, stateless=not args.stateful)
     logger.info(
         "Starting AutoCua MCP Streamable HTTP server on http://%s:%d/mcp (auth=%s, stateless=%s)",
         args.host,
@@ -145,7 +158,12 @@ def main() -> None:
         "disabled" if allow_unauth else "bearer-token",
         not args.stateful,
     )
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="info", timeout_graceful_shutdown=3))
+    control.begin(server, gatekeeper, host=args.host, port=args.port, stateful=args.stateful, auth=not allow_unauth)
+    logging.getLogger("uvicorn.access").addFilter(_Quiet())
+    server.run()
+    if not server.started:              # the port is taken, as uvicorn said
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":

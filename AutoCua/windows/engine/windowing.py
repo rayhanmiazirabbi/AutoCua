@@ -58,13 +58,14 @@ def describe(hwnd):
 
 def shown():
     """The titled windows on show, minimized ones too, front to back. Not the shell's and AutoCua's own."""
+    from ..safety.guard import is_control
     from ..tree.element import _shown_top_level_windows
 
     found = []
     for hwnd in _shown_top_level_windows():
         try:
             if (win32process.GetWindowThreadProcessId(hwnd)[1] != os.getpid() and win32gui.GetWindowText(hwnd).strip()
-                    and win32gui.GetClassName(hwnd) not in SHELL):
+                    and win32gui.GetClassName(hwnd) not in SHELL and not is_control(hwnd)):
                 found.append(hwnd)
         except win32gui.error:
             continue                        # it closed just now

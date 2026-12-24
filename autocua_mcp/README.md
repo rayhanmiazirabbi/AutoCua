@@ -5,6 +5,8 @@
 `AUTOCUA_MCP_HOME` names the folder that holds `.env` (with `AUTOCUA_MCP_TOKEN`) and `AutoCua_data`. Without it, that is the
 folder this one is in. The `AutoCua` package must be installed with its compiled module.
 
+`autocua_desktop` is the app to run and watch it.
+
 | File | Holds |
 |---|---|
 | `core.py` | settings, helpers, the state between calls, the server object |
@@ -17,6 +19,7 @@ folder this one is in. The `AutoCua` package must be installed with its compiled
 | `user.py`, `printing.py` | presence, notices, questions, clipboard; printers |
 | `agent_worker.py` | one agent's run, in a process of its own |
 | `server.py` | HTTP routes, token check, start |
+| `tokens.py`, `control.py`, `providers.py` | who may come in; `/control` for the desktop app; names of keys |
 
 ## Windows and elements
 

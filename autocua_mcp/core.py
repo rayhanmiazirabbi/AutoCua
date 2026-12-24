@@ -51,37 +51,12 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, ImageContent, TextContent
 
 from . import __version__ as MCP_WRAPPER_VERSION
+from .providers import OPTIONAL_ENV_VARS, PROVIDER_ENV_VARS  # noqa: F401  the tool modules take them from here
 
 JOBS_DIR = DATA_DIR / "mcp_jobs"
 BROWSER_SCANS_DIR = DATA_DIR / "browser_scans"
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 BROWSER_SCANS_DIR.mkdir(parents=True, exist_ok=True)
-
-PROVIDER_ENV_VARS = {
-    "anthropic": "ANTHROPIC_API_KEY",
-    "cerebras": "CEREBRAS_API_KEY",
-    "google": "GOOGLE_API_KEY",
-    "groq": "GROQ_API_KEY",
-    "hcompany": "HCOMPANY_API_KEY",
-    "openai": "OPENAI_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-    "perplexity": "PERPLEXITY_API_KEY",
-    "requesty": "REQUESTY_API_KEY",
-    "together": "TOGETHER_API_KEY",
-    "aws": "AWS_API_KEY",
-    "ollama": "OLLAMA_HOST",
-}
-
-OPTIONAL_ENV_VARS = [
-    "AWS_BEDROCK_REGION",
-    "VERTEX_PROJECT_ID",
-    "VERTEX_LOCATION",
-    "OLLAMA_API_KEY",
-    "SPECSTREAM_API_KEY",
-    "SOFYA_API_KEY",
-    "TELEGRAM_BOT_TOKEN",
-    "IOS_BUNDLE_ID_PREFIX",
-]
 
 SECRET_KEY_HINT = re.compile(r"(password|secret|token|pin|passcode|api_key|key|cvv)", re.I)
 

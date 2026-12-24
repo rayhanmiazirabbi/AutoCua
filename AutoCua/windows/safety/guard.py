@@ -12,6 +12,7 @@ from . import approval, log, rules, state
 
 STOPPED = ("The user has stopped AutoCua. Nothing was done, and nothing will be until they resume it at its icon by the "
            "clock. Do not try another way: tell them, and wait.")
+CONTROL = "AutoCuaControl"  # a property of the desktop app's window (autocua_desktop), which no agent may use
 UAC_WAIT = 45.0             # seconds the user gets to answer Windows' prompt, short of an MCP client's timeout
 _SHELLS = {"cmd.exe", "powershell.exe", "pwsh.exe", "wt.exe", "wsl.exe", "bash.exe", "wscript.exe", "cscript.exe", "mshta.exe",
            "rundll32.exe", "regsvr32.exe", "msiexec.exe", "conhost.exe", "forfiles.exe", "python.exe", "pythonw.exe", "py.exe",
@@ -24,6 +25,7 @@ for _dll, _name, _gives, _takes in (
         (_user32, "WindowFromPoint", wintypes.HWND, (wintypes.POINT,)),
         (_user32, "GetAncestor", wintypes.HWND, (wintypes.HWND, wintypes.UINT)),
         (_user32, "GetForegroundWindow", wintypes.HWND, ()),
+        (_user32, "GetPropW", wintypes.HANDLE, (wintypes.HWND, wintypes.LPCWSTR)),
         (_user32, "GetClassNameW", ctypes.c_int, (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)),
         (_user32, "GetWindowThreadProcessId", wintypes.DWORD, (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))),
         (_user32, "EnumChildWindows", wintypes.BOOL, (wintypes.HWND, _ENUM, wintypes.LPARAM)),
@@ -71,6 +73,11 @@ def _path(pid):
         _kernel32.CloseHandle(process)
 
 
+def is_control(root):
+    """Whether this top-level window is the desktop app's."""
+    return bool(_user32.GetPropW(root, CONTROL))
+
+
 def exe_of(hwnd):
     """The path of the program a window is of, "" when Windows does not say. A Store app's frame is Windows' own: the app
     is the one with a window in it."""
@@ -81,6 +88,8 @@ def exe_of(hwnd):
     _user32.GetClassNameW(root, kind, 64)
     if kind.value == approval.CLASS:
         raise Refused("blocked", "That is AutoCua's own question to the user. Nothing was done: only they answer it.")
+    if is_control(root):
+        raise Refused("blocked", "That is AutoCua's own control window: its rules, tokens and stop are the user's. Nothing was done.")
     pid = _pid(root)
     path = _path(pid)
     if ntpath.basename(path).lower() == "applicationframehost.exe":
