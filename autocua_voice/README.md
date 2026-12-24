@@ -103,6 +103,11 @@ without a model.
 command, green a dictation, orange a question. No click reaches it and screenshots do not show it. While a dictation waits, the box
 with the text goes away and the glow stays. Without Windows' animation effects it does not move.
 
+## Sounds
+
+Two rising notes when it begins to listen, two falling ones when it stops: for commands, dictation and the wake word. `--no-sounds`
+turns them off.
+
 ### Names, signs and corrections
 
 - `dictate_names`, "Names and special words": `{"write": "AutoCua", "say": "auto cua, otto qua"}`. The recognizer listens for them, which helps

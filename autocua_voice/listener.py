@@ -65,15 +65,18 @@ class Listener:
                  check: Callable[[np.ndarray], Verdict] | None = None, question: Callable[[str], str] = lambda text: "",
                  urgent: Callable[[str], bool] = lambda text: False, dictation: Dictation | None = None, wake: str = "",
                  stays: float | None = None,
-                 known: Callable[[str], bool] | None = None, names: Callable[[str], str] = lambda text: text):
+                 known: Callable[[str], bool] | None = None, names: Callable[[str], str] = lambda text: text,
+                 cue: Callable[[bool], Any] = lambda on: None):
         """`on_text` gets the text and how it is known to be the user's: "you" (the voice), "confirmed" (they pressed Enter) or
         "unchecked" (without `check`: any voice counts). What is `urgent` goes to it as "anyone", whoever said it. `question` gives
         what the user has to say yes to before a text is used, or "". `wake` is the wake word, "" for none. `stays`: the seconds without
         speech after which a dictation that was tapped ends, None for never. `known`: whether a text is a command, for something short
-        whose language is not clear. `names` puts them into a text as the user writes them."""
+        whose language is not clear. `names` puts them into a text as the user writes them.
+        `cue` is told when a turn begins to listen (True) and when it stops (False)."""
         self.recognizer, self.mic, self.show, self.on_text = recognizer, mic, show, on_text
         self.check, self.question, self.urgent, self.dictation, self.wake = check, question, urgent, dictation, wake
         self.stays, self.known, self.names = stays, known or urgent, names
+        self.cue, self._cued = cue, False
         self.listening = self.asking = False
         self.speech = np.zeros(0, np.float32)       # of the last turn, only where words were
         self.verdict: Verdict | None = None
@@ -109,6 +112,11 @@ class Listener:
             self.mic.close()
         self._open = on
 
+    def _listens(self, on: bool) -> None:
+        if on != self._cued:
+            self._cued = on
+            self.cue(on)
+
     def _run(self) -> None:
         again: tuple[str, float] | None = None      # the shortcut was pressed instead of an answer
         while True:
@@ -130,6 +138,7 @@ class Listener:
                 self._mic(False)
                 self.show(Shown("error", note=str(e)))
             finally:
+                self._listens(False)        # it failed, or the program ends
                 self.listening = self.asking = False
                 self._blocks = []
 
@@ -207,8 +216,10 @@ class Listener:
         session = given if by == "wake" else self.recognizer.session()
         try:
             self._mic(True)
+            self._listens(True)
             how = self._hear(session, by, 0.0 if by == "wake" else given)
             self._mic(bool(self.wake))      # before the last pass: the light goes off as soon as it is over
+            self._listens(False)
             ended = time.monotonic()
             if how in ("cancel", "quit"):
                 self.show(Shown("cancelled"))
@@ -266,6 +277,7 @@ class Listener:
         kept: list[np.ndarray] = []     # the last sound, for a phrase that begins just when the one before is given up
         try:
             self._mic(True)
+            self._listens(True)
             while not how:
                 try:
                     what, given = self._queue.get(timeout=2.0)
@@ -335,6 +347,7 @@ class Listener:
                 if stop_at is not None and (total >= stop_at or time.monotonic() - released > 1.0):
                     how = how or "ended"
             self._mic(bool(self.wake))
+            self._listens(False)
             ended = time.monotonic()
             if how == "cancelled":
                 typing.cancel()

@@ -829,7 +829,8 @@ function voice() {
           if (on && !await sure("Let programs press the shortcut?", "An agent could then open the microphone, and say yes to what Voice asks you.", "Allow")) throw new Error("Nothing was changed");
           await set("accept_programs", on); })))),
       card("Language", null, live(() => [given("language"), v().languages, v().work?.kind === "languages" && v().work], language)),
-      card("Glow", null, live(() => given("glow"), () => row("Light up the edges of the screen", "While it listens, moving with your voice. Blue for commands, green for dictation, orange for a question. Screenshots do not show it.", pick("Glow", [["off", "Off"], ["slight", "Slight"], ["strong", "Strong"]], given("glow"), x => set("glow", x))))),
+      card("Glow and sounds", null, live(() => given("glow"), () => row("Light up the edges of the screen", "While it listens, moving with your voice. Blue for commands, green for dictation, orange for a question. Screenshots do not show it.", pick("Glow", [["off", "Off"], ["slight", "Slight"], ["strong", "Strong"]], given("glow"), x => set("glow", x)))),
+        live(() => given("sounds"), () => row("Play a sound when it starts and stops listening", "Two rising notes, then two falling ones. For commands and dictation.", toggle("Play a sound when it starts and stops listening", given("sounds"), x => set("sounds", x))))),
       card("Wake word", null, live(() => [given("wake"), given("wake_word"), !!v().enrolled], wakeWord)),
       card("Dictation", "Types what you say where the cursor is, in any program.", live(() => [given("dictate_shortcut"), given("dictate_when"), given("dictate_enter"), given("dictate_copy"), given("dictate_space"), given("dictate_close"), v().running?.dictate_taken], dictation)),
       card("Words while you dictate", "Say one alone, or as a sentence of its own, and it is done and not typed.", live(() => given("dictate_words"), words)),

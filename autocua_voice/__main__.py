@@ -56,6 +56,7 @@ def _run(given: argparse.Namespace) -> int:
     from .overlay import Overlay
     from .recognizer import Languages
     from .server import Server
+    from .sounds import Sounds
     from .speaker import NoProfile, Profile, Speaker
     from .wording import Wording
 
@@ -103,7 +104,8 @@ def _run(given: argparse.Namespace) -> int:
                         Dictation(keyboard, given.dictate_when == "live", given.dictate_enter, given.dictate_copy, given.dictate_space,
                                   given.dictate_words, wording, given.dictate_edits, given.dictate_programs,
                                   lambda text, how: server.rewrite(text, how, given.provider, given.model), given.dictate_polish,
-                                  History(folder, given.history)), wake, None if given.dictate_close == "never" else float(given.dictate_close), commands.known, wording.names)
+                                  History(folder, given.history)), wake, None if given.dictate_close == "never" else float(given.dictate_close), commands.known, wording.names,
+                        Sounds() if given.sounds else lambda on: None)
     hotkey = Hotkey(keys)
     taken, dictate_taken = shortcut.taken(), bool(dictate and dictate.taken())
     for one, option, has in ((shortcut, "--shortcut", taken), (dictate, "--dictate-shortcut", dictate_taken)):
@@ -261,6 +263,7 @@ def main() -> int:
     parser.add_argument("--history", choices=tuple(config.KEEPS), help="how long what was dictated is kept, on this computer (now: %(default)s)")
     parser.add_argument("--aloud", **toggles, help="say what an agent answers")
     parser.add_argument("--glow", choices=config.GLOW, help="of the edges of the screen, while it listens (now: %(default)s)")
+    parser.add_argument("--sounds", **toggles, help="a short sound when it begins to listen, and when it stops")
     parser.add_argument("--strictness", choices=tuple(config.STRICT), help="how much a voice must be like yours (now: %(default)s)")
     parser.add_argument("--ask-first", choices=("risky", "always"), help="when to ask before an agent starts (now: %(default)s)")
     parser.add_argument("--home", type=Path, help="the folder with .env and AutoCua_data of the server that starts the agents (default: this one)")

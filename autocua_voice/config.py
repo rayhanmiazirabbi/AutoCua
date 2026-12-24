@@ -42,6 +42,7 @@ DEFAULTS: dict[str, Any] = {
     "history": "day",               # how long what was dictated is kept, on this computer
     "aloud": True,                  # say what an agent answers
     "glow": "slight",               # the edges of the screen, while it listens
+    "sounds": True,                 # a short one when it begins to listen, and when it stops
     "commands": [],                 # the user's own, see mapping.py
 }
 CLOSE = ("never", "3", "10", "30", "60", "300")

@@ -1,4 +1,5 @@
 """The voice package without a microphone, a keyboard hook or a window. The last tests need TinyASR (autocua_voice setup)."""
+import io
 import subprocess
 import sys
 import threading
@@ -1106,6 +1107,50 @@ def test_without_the_other_models_it_is_english(tmp_path, monkeypatch):
     assert list(made.of) == ["en"] and "setup" in made.note
 
 
+# ---- the sounds
+
+def test_sounds_at_the_start_and_the_end(make):
+    told = []
+    one = make(cue=told.append)
+    key(one, "down"), until(lambda: told == [True])
+    key(one, "cancel"), until(lambda: not one.listening)
+    assert told == [True, False]
+    tap(one), until(lambda: one.texts)
+    assert told == [True, False] * 2
+    key(one, "down"), until(lambda: len(told) == 5)
+    works, one.mic.open = one.mic.open, lambda give: (_ for _ in ()).throw(RuntimeError("unplugged"))
+    key(one, "cancel"), until(lambda: not one.listening)
+    tap(one), until(lambda: one.shown[-1].state == "error")
+    assert told == [True, False] * 3            # none for a microphone that did not open
+    one.mic.open = works
+
+
+def test_sounds_of_a_dictation(make):
+    told, board = [], FakeKeyboard()
+    one = make(Saying("One.", "Two."), dictation=Dictation(board), cue=told.append)
+    tap_dictation(one), until(lambda: board.text == "One. Two. ")
+    assert told == [True]                       # once, not for each phrase
+    key(one, "cancel"), until(lambda: not one.listening)
+    assert told == [True, False]
+
+
+def test_sounds_when_a_turn_fails(make):
+    told = []
+    one = make(cue=told.append)
+    one._hear = lambda *_: 1 / 0
+    tap(one), until(lambda: one.shown and one.shown[-1].state == "error")
+    until(lambda: told == [True, False])
+
+
+def test_sounds_are_short_and_soft():
+    from autocua_voice.sounds import _made
+
+    with wave.open(io.BytesIO(_made(587.33, 880.0))) as file:
+        assert file.getnframes() / file.getframerate() < 0.3
+        sound = np.frombuffer(file.readframes(file.getnframes()), np.int16) / 32768
+    assert 0.05 < abs(sound).max() < 0.2 and abs(sound[0]) < 0.001 and abs(sound[-1]) < 0.001
+
+
 # ---- the glow
 
 def test_glow():
@@ -1298,6 +1343,23 @@ def test_real_speech_tapped(make, recognizer, speech):
     until(lambda: one.texts, 12)
     assert one.texts == [SENTENCE]
     assert any(s.state == "listening" and (s.final or s.open) for s in one.shown)       # it was seen while spoken
+
+
+@needs_model
+@pytest.mark.parametrize("said", [True, False])
+def test_real_start_sound_in_the_microphone(recognizer, speech, said):
+    """The microphone hears the start sound from the speakers: it is no word, and hides none."""
+    from autocua_voice.sounds import Sounds
+
+    with wave.open(io.BytesIO(Sounds()._on)) as file:
+        cue = np.frombuffer(file.readframes(file.getnframes()), np.int16).astype(np.float32) / 32768
+        cue = np.interp(np.arange(0, len(cue), file.getframerate() / RATE), np.arange(len(cue)), cue).astype(np.float32)
+    sound = np.concatenate([speech if said else speech[:0], np.zeros(2 * RATE, np.float32)])
+    sound[1600:1600 + len(cue)] += cue
+    session = recognizer.session()
+    session.push(sound)
+    assert session.finish() == (SENTENCE if said else "")
+    session.close()
 
 
 @pytest.fixture(scope="module")
