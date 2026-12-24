@@ -54,7 +54,7 @@ def _agent_screen_key_code(name):
     return None if found == -1 else (found & 0xFF, False)
 
 
-def _keys_on_agent_screen(keys):
+def _keys_on_agent_screen(keys, users=False):
     """ "ctrl+shift+s" read into (ctrl, shift, alt, the key, extended, as written): at most three keys, and
     exactly one that is not held. Letter case, spaces and underscores do not count. ValueError, in words:
       - a Windows-key shortcut, and the ones Windows itself reads from the user's keyboard for the user's
@@ -62,7 +62,8 @@ def _keys_on_agent_screen(keys):
         messages they would do nothing, and the tool would call that a success;
       - copy, cut and paste (Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Insert, Shift+Insert, Shift+Delete): Windows has
         one clipboard for the whole session, the user's. A copy here would replace what they copied, and a
-        paste would put their own last copy (a password, say) into the agent's app."""
+        paste would put their own last copy (a password, say) into the agent's app. Not refused with `users`:
+        the user presses it there themselves."""
     wanted = keys.lower().replace(" ", "")
     names = [name.replace("_", "") if len(name) > 1 else name for name in wanted.split("+")]
     if not wanted or not all(names):
@@ -91,15 +92,15 @@ def _keys_on_agent_screen(keys):
         raise ValueError(f"'{keys}' holds keys but presses none")
     if (alt and key in (0x09, 0x1B)) or (ctrl and key == 0x1B) or (ctrl and alt and key == 0x2E):
         raise ValueError(f"'{wanted}' is a shortcut Windows itself handles: it {_AGENT_SCREEN_USERS_OWN}")
-    if ((ctrl and key in (ord("C"), ord("X"), ord("V"))) or ((ctrl or shift) and key == 0x2D)
-            or (shift and not ctrl and not alt and key == 0x2E)):
+    if not users and ((ctrl and key in (ord("C"), ord("X"), ord("V"))) or ((ctrl or shift) and key == 0x2D)
+                      or (shift and not ctrl and not alt and key == 0x2E)):
         raise ValueError(f"'{wanted}' would use the clipboard, and the clipboard is the user's own (the Agent screen "
                          "shares it with their desktop): it cannot be pressed on the Agent screen. To put a text "
                          "somewhere, type it with typewrite.")
     return ctrl, shift, alt, key, extended, wanted
 
 
-def _press_on_agent_screen(keys, shortcut=False):
+def _press_on_agent_screen(keys, shortcut=False, users=False):
     """The key messages a keyboard's press ends up as, posted to the window that has the focus in the app
     in front on the second desktop, so the app's own loop makes of them what it makes of a real press (its
     shortcuts, its menus, the next field of a form). Runs on a thread that has joined that desktop.
@@ -110,7 +111,8 @@ def _press_on_agent_screen(keys, shortcut=False):
     the app has had its turns at the press. That state is the second desktop's alone: the user's keyboard,
     and the apps on their desktop, never see it. Alt+F4 is done by its meaning: the window is asked to close.
     With `shortcut` (the hotkey tool), an Adobe app's canvas gets the keyboard first when the agent put it nowhere
-    (_agent_screen_shortcut_target); `input` presses its keys in the field it has just clicked."""
+    (_agent_screen_shortcut_target); `input` presses its keys in the field it has just clicked. With `users`
+    the user presses it themselves (agent_screen/windows/hands.py): the next key of theirs is not held up."""
     from .. import service as desk
     user32 = desk._user32
     ctrl, shift, alt, key, extended, wanted = keys
@@ -144,7 +146,7 @@ def _press_on_agent_screen(keys, shortcut=False):
         # A held key goes up as a plain key: Alt let go as a "system" key would open the app's menu.
         user32.PostMessageW(focus, desk._WM_KEYUP, code, desk._agent_screen_key_word(code, up=True))
     # The app reads the press while the held keys still read as down: a turn for each message posted, and one more.
-    in_time = desk._agent_screen_read_out(focus, 0.02, len(held) * 2 + 3)
+    in_time = desk._agent_screen_read_out(focus, 0.005 if users else 0.02, len(held) * 2 + 3)
     if held:
         user32.SetKeyboardState(before)
         user32.AttachThreadInput(me, theirs, False)
@@ -152,7 +154,8 @@ def _press_on_agent_screen(keys, shortcut=False):
         alone = ", and then as the key alone, without what was held" if held else ""
         raise desk._NotDone(f"{title} was busy and has not read '{wanted}' yet: it may arrive late{alone}. "
                             "Look before going on.")
-    time.sleep(0.1)                                 # what the key set off has begun when the tool answers
+    if not users:
+        time.sleep(0.1)                             # what the key set off has begun when the tool answers
 
 
 def _press_in_parked(hwnd, keys):

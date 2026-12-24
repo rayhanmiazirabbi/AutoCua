@@ -94,15 +94,14 @@ class Server:
             return None
 
     def control(self, path: str, body: dict[str, Any] | None = None, timeout: float = 5.0) -> Any:
-        """What /control answers: JSON, or a picture's bytes. Trouble says why not."""
+        """What /control answers. Trouble says why not."""
         asked = urllib.request.Request(f"{self.url}/control/{path}", headers={tokens_header: self.key},
                                        data=None if body is None else json.dumps(body).encode())
         if body is not None:
             asked.add_header("Content-Type", "application/json")
         try:
             with _direct.open(asked, timeout=timeout) as answer:
-                data = answer.read()
-                return json.loads(data) if "json" in answer.headers.get("Content-Type", "") else data
+                return json.load(answer)
         except urllib.error.HTTPError as e:
             try:
                 told = json.load(e)

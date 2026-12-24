@@ -1,5 +1,8 @@
-"""The Agent screen's viewer: a window on the user's own desktop that shows live what the agent does there, with a
-button to take the Agent screen over.
+"""How the user learns of the Agent screen and gets to it: an icon by the clock, a notice, and what a click on them opens.
+
+That is AutoCua Control (autocua_desktop), where it can run: its page of the Agent screens shows this one live, and the user
+takes it over there (link.py, hands.py). Where it cannot (AutoCua alone, without the package or pywebview), it is the viewer:
+a window of this process's own that shows live what the agent does there, with a button to take the Agent screen over.
 
 Watching changes nothing for the agent: the window shows the film (AgentScreen.pictures in service.py), and no
 click or key in it goes to the Agent screen. "Take over" puts the user's real screen, mouse and keyboard on the
@@ -7,11 +10,11 @@ Agent screen, as push_screen does (_agent_screen_push in windows/controller/serv
 white button to hand it back), but the user asks for it, not the agent. The agent waits meanwhile (turns.py).
 
 It lives in the process that has the Agent screen, on a thread of its own, and is reached by nothing but the
-mouse: no port, no page. It does not come up by itself, not to get between the user's work. An icon by the clock is
+mouse: no port, no page. Neither window comes up by itself, not to get between the user's work. An icon by the clock is
 there as long as the Agent screen is, whoever started it: its tip says which agent it is and what it does, a click
-opens the window, a right click offers to close the Agent screen. A silent notice says when an agent starts the
+opens it, a right click offers to close the Agent screen. A silent notice says when an agent starts the
 Agent screen, or comes back to one left open. Nothing is closed because it is idle: an agent may have left it open
-to go on there later. AUTOCUA_AGENT_SCREEN_VIEWER=1 opens the window each time, 0 shows nothing at all.
+to go on there later. AUTOCUA_AGENT_SCREEN_VIEWER=1 opens it each time, 0 shows nothing at all.
 
 Closed, the window is only hidden, and costs nothing: `show()` brings it back, and so does, from any terminal,
 
@@ -19,9 +22,13 @@ Closed, the window is only hidden, and costs nothing: `show()` brings it back, a
 """
 import atexit
 import ctypes
+import functools
+import importlib.util
 import io
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
 from ctypes import wintypes
@@ -158,7 +165,7 @@ def _notice(told, back):
     """(title, text) of the notice that an agent started the Agent screen, or came back to it."""
     who, purpose, doing, _ = told
     title = f"{who or 'An agent'} {'is back on' if back else 'started'} the Agent Screen"
-    return title[:63], f"{(purpose or doing or 'It works there, away from your screen')[:200]}\nClick to watch."
+    return title[:63], f"{(purpose or doing or 'It works there, away from your screen')[:200]}\nClick to watch or take over."
 
 
 def _words(on, whose, problem, doing=""):
@@ -343,8 +350,9 @@ class _Viewer:
     def _menu(self):
         at, menu = wintypes.POINT(), _user32.CreatePopupMenu()
         off = 0 if self._said and self._said[2] else 1          # MF_GRAYED
-        _user32.AppendMenuW(menu, 0, _WATCH, "Watch live")
-        _user32.AppendMenuW(menu, off, _TAKE_OVER, "Take over")
+        _user32.AppendMenuW(menu, 0, _WATCH, "Watch or take over" if _app() else "Watch live")
+        if not _app():
+            _user32.AppendMenuW(menu, off, _TAKE_OVER, "Take over")
         _user32.AppendMenuW(menu, 0x800, 0, None)
         _user32.AppendMenuW(menu, off, _CLOSE_IT, "Close Agent Screen...")
         _user32.GetCursorPos(ctypes.byref(at))
@@ -413,6 +421,9 @@ class _Viewer:
                     return 0
                 if message == _WM_SHOW:
                     front = bool(wparam)
+                    if _app():
+                        threading.Thread(target=open_app, name="autocua-open-app", daemon=True).start()
+                        return 0
                     if _user32.IsIconic(hwnd) or not _user32.IsWindowVisible(hwnd):
                         _user32.ShowWindow(hwnd, 9 if front else 4)
                     if front:
@@ -433,7 +444,8 @@ class _Viewer:
     # ---- its other threads
 
     def _shows(self):
-        return not self._ended and bool(_user32.IsWindowVisible(self.hwnd)) and not _user32.IsIconic(self.hwnd)
+        from . import link
+        return bool(link.watcher()) or not self._ended and bool(_user32.IsWindowVisible(self.hwnd)) and not _user32.IsIconic(self.hwnd)
 
     def _film(self):
         """The pictures, while the window is on show: hidden or minimized, nobody watches and none is taken."""
@@ -495,6 +507,38 @@ class _Viewer:
             self._problem = f"Not taken over: {e}"
 
 
+@functools.cache
+def _app():
+    """AutoCua Control's command, where it can run: its own package, and what its window needs."""
+    try:
+        found = importlib.util.find_spec("autocua_desktop")
+        if not found or not importlib.util.find_spec("webview"):
+            return None
+    except (ImportError, ValueError):
+        return None
+    start = os.path.join(os.path.dirname(found.origin), "launch.pyw")
+    python = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    return [python, start] if os.path.isfile(start) and os.path.isfile(python) else None
+
+
+def open_app():
+    """AutoCua Control with this process's Agent screen: the one that is open, or a new one. It is started by a go-between,
+    which ends at once: it must not end with this process, or with an agent's run."""
+    from . import link
+    link.serve()
+    _user32.AllowSetForegroundWindow(0xFFFFFFFF)        # after the user's click this process may, and hands that on
+    between = ("import subprocess, sys; quiet = subprocess.DEVNULL; "
+               "subprocess.Popen(sys.argv[1:], creationflags=0x200, stdin=quiet, stdout=quiet, stderr=quiet)")
+    command = [sys.executable, "-I", "-c", between, *_app(), "--screen", str(os.getpid())]
+    for flags in (0x08000000 | 0x01000000, 0x08000000):     # no window; and out of this process's job, where allowed
+        try:
+            subprocess.Popen(command, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except PermissionError as e:
+            logger.debug("Agent screen: the control app cannot leave this process's job: %r", e)
+    raise RuntimeError("AutoCua Control could not be started")
+
+
 def _told():
     from . import turns
     return turns.told()
@@ -531,9 +575,13 @@ _viewer_lock = threading.Lock()
 
 
 def show(front=False):
-    """Show this process's viewer, made on first use. With `front` it also gets the keyboard, where Windows
-    allows that. Gives whether it is there."""
+    """Show the user this process's Agent screen: in AutoCua Control, else in its viewer, made on first use. With `front`
+    that also gets the keyboard, where Windows allows it. Gives whether it is there."""
     global _viewer
+    if _app():
+        wait_by_the_clock()
+        open_app()
+        return True
     with _viewer_lock:
         if _viewer is None or not _viewer.thread.is_alive():
             _viewer = _Viewer()
@@ -555,8 +603,10 @@ def hide():
 
 
 def status():
-    """Whether the user can see this process's window now. `share`: how much of it is on the screen with nothing over it, 0 to 1."""
-    hwnd = next((h for h in _windows(os.getpid()) if _user32.IsWindowVisible(h)), None)
+    """Whether the user can see this process's Agent screen now, in its viewer or in AutoCua Control. `share`: how much of
+    that window is on the screen with nothing over it, 0 to 1."""
+    from . import link
+    hwnd = next((h for h in _windows(os.getpid()) if _user32.IsWindowVisible(h)), None) or link.watcher()
     if hwnd is None:
         return {"open": False}
     if _user32.IsIconic(hwnd):

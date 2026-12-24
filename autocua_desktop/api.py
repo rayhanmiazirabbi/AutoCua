@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import functools
 import json
 import logging
@@ -44,6 +45,10 @@ def _tail(path: Path, most: int = 80_000) -> str:
     return text if size <= most else text.split("\n", 1)[-1]
 
 
+def _text(data: bytes | None) -> str | None:
+    return base64.b64encode(data).decode("ascii") if data else None
+
+
 class _Answers(type):
     """Every public method gives an answer the page can show, whatever happens in it."""
 
@@ -76,7 +81,7 @@ class Api(metaclass=_Answers):
     # ---- what is so
 
     def state(self) -> dict[str, Any]:
-        return {"version": __version__, **self._watch.now}
+        return {"version": __version__, "open": self._home.asked_for(), **self._watch.now}
 
     def checks(self) -> dict[str, Any]:
         """Whether all that is needed is there."""
@@ -245,18 +250,57 @@ class Api(metaclass=_Answers):
 
     # ---- the Agent Screen and what agents run
 
-    def agent_screen(self, action: str) -> dict[str, Any]:
-        told = self._server.control("agent_screen", {"action": action}, timeout=40)
-        self._watch.look()
-        return told
+    def screen_start(self) -> dict[str, Any]:
+        """Start the server's own."""
+        try:
+            self._server.control("agent_screen", {"action": "start"}, timeout=40)
+        finally:
+            self._watch.look()
+        return {}
 
-    def picture(self, width: int = 1280) -> dict[str, Any]:
-        import base64
+    def screen_close(self, pid: int) -> dict[str, Any]:
+        self._watch.screens.give()
+        try:
+            if pid == (self._watch.now.get("control") or {}).get("pid"):    # the server has more to clear away with it
+                self._server.control("agent_screen", {"action": "stop"}, timeout=40)
+            else:
+                self._watch.screens.close(pid)
+        finally:
+            self._watch.look()
+        return {}
 
+    def screen_small(self, pid: int, edge: int = 480) -> dict[str, Any]:
+        return {"jpeg": _text(self._watch.screens.small(pid, int(edge))) if self._watch.visible else None}
+
+    def screen_film(self, pid: int, edge: int, seen: int = 0) -> dict[str, Any]:
+        """The next picture once it shows something else than number `seen`."""
         if not self._watch.visible:         # the window is hidden: nobody looks
-            return {"jpeg": None, "hidden": True}
-        data = self._server.control(f"agent_screen/picture?width={int(width)}", timeout=10)
-        return {"jpeg": base64.b64encode(data).decode("ascii") if data else None}
+            return {"seen": seen, "jpeg": None, "hidden": True}
+        seen, data = self._watch.screens.film(pid, int(edge), int(seen))
+        return {"seen": seen, "jpeg": _text(data)}
+
+    def screen_take(self, pid: int) -> dict[str, Any]:
+        try:
+            self._watch.screens.take(pid)
+        finally:
+            self._watch.look()
+        return {}
+
+    def screen_give(self) -> dict[str, Any]:
+        self._watch.screens.give()
+        self._watch.look()
+        return {}
+
+    def screen_whole(self, pid: int) -> dict[str, Any]:
+        try:
+            self._watch.screens.whole(pid)
+        finally:
+            self._watch.look()
+        return {}
+
+    def screen_act(self, pid: int, events: list[dict[str, Any]]) -> dict[str, Any]:
+        """What the user did with the mouse and keyboard over the picture, in its order."""
+        return {"failed": self._watch.screens.act(pid, events)}
 
     def runs(self) -> dict[str, Any]:
         """This server's runs and commands, then runs of earlier ones from what they left on the disk."""

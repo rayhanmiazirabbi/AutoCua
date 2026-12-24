@@ -39,6 +39,7 @@
 //!                      run a PowerShell command on it and give its output
 //!                      (the shell tool on the Agent screen)
 //!     stop()           end every app on it and let it go
+//!     desktop()        its name: each process has a desktop of its own
 //! One thread of the app lives on the second desktop and answers them one at a
 //! time (device_loop): PrintWindow reaches that desktop's windows only from a
 //! thread that has joined it. The desktop
@@ -58,7 +59,7 @@ use std::process::{Command, Stdio};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -68,7 +69,7 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
-const DESKTOP: &str = "AutoCuaAgent"; // the second desktop, inside window station WinSta0
+const DESKTOP: &str = "AutoCuaAgent"; // the second desktop, inside window station WinSta0 (see desktop_name)
 
 /// Any Windows handle: a window, a desktop, a process, a picture.
 type Handle = *mut c_void;
@@ -135,6 +136,7 @@ const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_SHOWWINDOW: u32 = 0x0040;
 const IDC_ARROW: usize = 32512;
 const ERROR_CLASS_ALREADY_EXISTS: i32 = 1410;
+const ERROR_ALREADY_EXISTS: i32 = 183;
 
 // Windows' own structs, field for field as its headers lay them out.
 
@@ -361,6 +363,7 @@ extern "system" {
                       thread_security: *mut c_void, inherit: i32, flags: u32, environment: *mut c_void,
                       folder: *const u16, startup: *mut StartupInfoW, info: *mut ProcessInformation) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
+    fn CreateMutexW(security: *mut c_void, owned: i32, name: *const u16) -> Handle;
     fn CreateJobObjectW(security: *mut c_void, name: *const u16) -> Handle;
     fn SetInformationJobObject(job: Handle, class: i32, info: *mut c_void, len: u32) -> i32;
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
@@ -414,6 +417,32 @@ fn last_error(what: &str) -> String {
 }
 
 // ---------------------------------------------------------------- the desktop
+
+/// The name of this process's second desktop. Each process has one of its own,
+/// so that two agents at work never share a screen: "AutoCuaAgent", or
+/// "AutoCuaAgent-2" and so on while others are held. A name is held by a mutex
+/// till the process ends, however it ends. AUTOCUA_AGENT_SCREEN_DESKTOP gives
+/// another name in place of "AutoCuaAgent": for tests beside a server at work.
+pub fn desktop_name() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        let base = std::env::var("AUTOCUA_AGENT_SCREEN_DESKTOP").ok()
+            .filter(|name| !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric()))
+            .unwrap_or_else(|| DESKTOP.to_string());
+        for number in 1..100 {
+            let name = if number == 1 { base.clone() } else { format!("{base}-{number}") };
+            let held = unsafe { CreateMutexW(null_mut(), 0, wide(&format!("Local\\{name}-held")).as_ptr()) };
+            let others = std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ALREADY_EXISTS);
+            if !held.is_null() && !others {
+                return name; // the handle stays open: it is what holds the name
+            }
+            if !held.is_null() {
+                unsafe { CloseHandle(held) };
+            }
+        }
+        format!("{base}-p{}", std::process::id())
+    })
+}
 
 /// The second desktop, made on first use. A desktop is a Windows object
 /// of its own: its own windows and focus, on the same session and user.
@@ -1110,7 +1139,7 @@ unsafe fn device_open(command: &str, job: Handle) -> Res<String> {
         return Err("no command line to start".to_string());
     }
     let before: HashSet<usize> = visible_windows().into_iter().collect();
-    let pid = start_on_desktop(command, DESKTOP, job, Some(SW_SHOWMAXIMIZED))?;
+    let pid = start_on_desktop(command, desktop_name(), job, Some(SW_SHOWMAXIMIZED))?;
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut window = None;
     while Instant::now() < deadline {
@@ -1266,7 +1295,7 @@ unsafe fn start_device() -> Res<[i32; 4]> {
     if let Some(gone) = device.take() {
         close_device(gone); // its thread ended: clear what it left before a new one
     }
-    let desk = open_desktop(DESKTOP)?;
+    let desk = open_desktop(desktop_name())?;
     let job = match kill_on_close_job() {
         Ok(job) => job,
         Err(e) => {
@@ -1295,7 +1324,7 @@ unsafe fn start_device() -> Res<[i32; 4]> {
     };
     close_folders(on_desk, true); // of a run that was ended by force: they block those folders on the user's desktop
     let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    match start_on_desktop(&format!("{windir}\\explorer.exe"), DESKTOP, job, None) {
+    match start_on_desktop(&format!("{windir}\\explorer.exe"), desktop_name(), job, None) {
         Ok(pid) => EXPLORER.store(pid as usize, Ordering::SeqCst),
         Err(e) => eprintln!("Explorer did not start on the second desktop: {e}"),
     }
@@ -1847,7 +1876,7 @@ unsafe fn run_on_desktop(command: &str, folder: &str) -> Res<(Vec<u8>, Vec<u8>, 
     let (out_read, out_write) = output_pipe()?;
     let (err_read, err_write) = output_pipe()?;
 
-    let mut on_desktop = wide(&format!("WinSta0\\{DESKTOP}"));
+    let mut on_desktop = wide(&format!("WinSta0\\{}", desktop_name()));
     let mut si: StartupInfoW = zeroed();
     si.cb = size_of::<StartupInfoW>() as u32;
     si.desktop = on_desktop.as_mut_ptr();
@@ -2033,6 +2062,12 @@ fn run<'py>(py: Python<'py>, command: String, folder: String) -> PyResult<Bound<
 }
 
 #[pyfunction]
+#[doc = "The name of this process's second desktop, whether it is up or not."]
+fn desktop() -> &'static str {
+    desktop_name()
+}
+
+#[pyfunction]
 #[doc = "Whether the second desktop is up."]
 fn running() -> bool {
     DEVICE.lock().map(|device| device.as_ref().is_some_and(|up| !up.worker.is_finished())).unwrap_or(false)
@@ -2056,6 +2091,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shot, m)?)?;
     m.add_function(wrap_pyfunction!(launch, m)?)?;
     m.add_function(wrap_pyfunction!(run, m)?)?;
+    m.add_function(wrap_pyfunction!(desktop, m)?)?;
     m.add_function(wrap_pyfunction!(running, m)?)?;
     m.add_function(wrap_pyfunction!(stop, m)?)?;
     Ok(())

@@ -27,8 +27,6 @@ use pyo3::types::PyDict;
 
 type Hwnd = *mut c_void;
 
-/// The second desktop's name (DESKTOP in agent_screen/windows/Win_CUA.rs).
-const AGENT_SCREEN_DESKTOP: &str = "AutoCuaAgent";
 /// How long the app there is waited for, as for a click there.
 const AGENT_SCREEN_LIMIT: Duration = Duration::from_secs(30);
 const GENERIC_ALL: u32 = 0x1000_0000;
@@ -270,7 +268,7 @@ fn process_of(hwnd: Hwnd) -> u32 {
 fn on_second_desktop<T: Send + 'static>(
     work: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let name = wide(AGENT_SCREEN_DESKTOP);
+    let name = wide(crate::agent_screen::desktop_name());
     let desk = unsafe { OpenDesktopW(name.as_ptr(), 0, 0, GENERIC_ALL) } as usize;
     if desk == 0 {
         return Err("the second desktop is not there".into());

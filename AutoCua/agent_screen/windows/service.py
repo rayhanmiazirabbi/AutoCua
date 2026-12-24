@@ -66,6 +66,7 @@ except (ImportError, AttributeError) as _error:
 _FILM_EDGE = (640, 2560)
 _FILM_QUALITY = 72
 _FILM_PACE = 0.1
+_USERS_PACE = 0.015         # while the user has the screen: they wait to see what their own click does
 
 # The agent's mouse. Windows has one real pointer and it stays with you, on
 # your desktop, so this one is only drawn, into the film's pictures: never into
@@ -120,8 +121,8 @@ def _ask(function, *args):
         raise AgentScreenError(str(e)) from None
 
 
-# The second desktop's name (DESKTOP in Win_CUA.rs), and what lists its windows for `opened`.
-_DESKTOP = "AutoCuaAgent"
+# The second desktop's name: each process has one of its own (desktop_name in Win_CUA.rs). And what lists its windows for `opened`.
+_DESKTOP = _desktop.desktop()
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _user32.OpenDesktopW.restype = wintypes.HANDLE
 _user32.OpenDesktopW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -273,11 +274,14 @@ def _keep_in_picture(area):
 PARKED_AT = -30000                   # the left edge of a parked window's drawn frame: no screen reaches that far
 # A parked window's marks (parked_add): "do not make me the active one", "an app's window", "drawn as a layer".
 _PARKED_MARKS = 0x08000000 | 0x00040000 | 0x00080000
+_PARKED_BY = "AutoCuaParkedBy"        # a property of a parked window: the id of the process whose Agent screen it is on
 _FRAME_CLASS, _CORE_CLASS = "ApplicationFrameWindow", "Windows.UI.Core.CoreWindow"
 _gdi32, _dwmapi = ctypes.WinDLL("gdi32"), ctypes.WinDLL("dwmapi")
 for _dll, _name, _gives, _takes in (
         (_user32, "FindWindowExW", wintypes.HWND, (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)),
         (_user32, "GetForegroundWindow", wintypes.HWND, ()),
+        (_user32, "GetPropW", wintypes.HANDLE, (wintypes.HWND, wintypes.LPCWSTR)),
+        (_user32, "SetPropW", wintypes.BOOL, (wintypes.HWND, wintypes.LPCWSTR, wintypes.HANDLE)),
         (_user32, "IsWindow", wintypes.BOOL, (wintypes.HWND,)),
         (_user32, "IsIconic", wintypes.BOOL, (wintypes.HWND,)),
         (_user32, "IsZoomed", wintypes.BOOL, (wintypes.HWND,)),
@@ -568,6 +572,7 @@ def parked_add(hwnd, home):
         _parked.append({"hwnd": hwnd, "title": store_title(hwnd), "home": home, "cursor": None, "style": style,
                         "row": min(set(range(8)) - rows, default=0), "lent": False})
         _parked_once.add(hwnd)
+    _user32.SetPropW(hwnd, _PARKED_BY, os.getpid())
     with _real_pixels():
         _parked_mark(hwnd, style)
         _parked_steady(hwnd)
@@ -783,9 +788,19 @@ def parked_close(hwnd, until=None):
         time.sleep(0.02)
 
 
+def _parked_by_another(hwnd):
+    """Whether another process that is still up has parked this window."""
+    by = _user32.GetPropW(hwnd, _PARKED_BY) or 0
+    try:
+        return by not in (0, os.getpid()) and psutil.Process(by).exe() == psutil.Process().exe()
+    except psutil.Error:
+        return False
+
+
 def _close_left_parked():
     """Close the Store apps an earlier run left parked: a run that was ended hard could not close them, and
-    nobody sees them, where they are or anywhere else: they are see-through (_parked_mark). One is known by
+    nobody sees them, where they are or anywhere else: they are see-through (_parked_mark). Not those of
+    another process whose Agent screen is up (_PARKED_BY). One is known by
     its marks, wherever it is now, or by its place. A minimized one only loses its marks, and stays on the
     user's taskbar: the Store does not close while it is minimized, and shown again to be closed, Windows
     saved the parked place for its next start (both measured). So does a window with the marks and no app
@@ -796,7 +811,7 @@ def _close_left_parked():
             style, box = _user32.GetWindowLongPtrW(hwnd, -20), wintypes.RECT()
             there = (store_core(hwnd) and not _user32.IsIconic(hwnd)
                      and _user32.GetWindowRect(hwnd, ctypes.byref(box)) and abs(box.left - PARKED_AT) <= 100)
-            if parked_is(hwnd) or not (there or style & _PARKED_MARKS == _PARKED_MARKS):
+            if parked_is(hwnd) or _parked_by_another(hwnd) or not (there or style & _PARKED_MARKS == _PARKED_MARKS):
                 continue
             app = store_core(hwnd) and not _user32.IsIconic(hwnd)
             if app:
@@ -1514,7 +1529,7 @@ class AgentScreen:
                 with self._came:
                     self._frame = frame
                     self._came.notify_all()
-            time.sleep(_FILM_PACE)
+            time.sleep(_USERS_PACE if turns.user_there() else _FILM_PACE)
 
     def film(self, edge):
         """The second desktop as a film, for the app's big live view: its
@@ -1558,6 +1573,9 @@ class AgentScreen:
                     frame = self._frame
                     at, zoom, moves = self._mouse()
                 glow, due = _glow(time.monotonic())
+                users = turns.user_there()
+                if users:                    # their own pointer is over the picture: the agent's is not drawn
+                    glow, due, moves = None, time.monotonic() + 0.5, False
                 if moves:
                     due = time.monotonic() + _MOUSE_PACE
                 if frame is None or (frame is seen and drawn == (at, zoom, glow)):
@@ -1570,7 +1588,8 @@ class AgentScreen:
                     if small is not None:
                         picture = small.copy()
                         try:
-                            self._draw_mouse(picture, at, zoom, glow, small.width / frame.width)
+                            if not users:
+                                self._draw_mouse(picture, at, zoom, glow, small.width / frame.width)
                         except Exception:
                             pass             # a mouse that cannot be drawn must not cost the film
                         sent = picture
@@ -1661,6 +1680,11 @@ def agent_screen():
         if _one is None or not _one.alive():
             _one = AgentScreen()
             turns.tell()
+            try:
+                from . import link
+                link.serve()                 # the control app sees it, and the user takes it over there
+            except Exception as e:
+                logger.warning("Agent screen: the control app cannot reach it: %r", e)
             # How the user learns of it: a notice and an icon by the clock; "1" opens the viewer's window; "0" nothing.
             how = os.environ.get("AUTOCUA_AGENT_SCREEN_VIEWER", "").strip()
             if how != "0":

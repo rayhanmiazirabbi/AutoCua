@@ -1,6 +1,6 @@
 """The window, the icon by the clock and the start of it all.
 
-    python -m autocua_desktop [--hidden] [--home FOLDER]
+    python -m autocua_desktop [--hidden] [--home FOLDER] [--screen PROCESS]
 
 Closing the window leaves the icon, and the server goes on. Quitting leaves the server and the tunnel running too: they are
 processes of their own, and the app finds them again."""
@@ -140,6 +140,7 @@ class App:
         user32 = ctypes.windll.user32
         user32.SetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.HANDLE]
         user32.SetPropW(handle, CONTROL, 1)
+        self.watch.screens.window = handle
         self.paint()
         if self._icon is None:
             self._make_icon()
@@ -157,6 +158,14 @@ class App:
             color = ctypes.c_int(0x001A1715 if self._dark() else 0x00EAF0F1)         # BGR
             ctypes.windll.dwmapi.DwmSetWindowAttribute(handle, 35, ctypes.byref(color), 4)
         self._on_window(do)
+
+    def called(self) -> None:
+        """Another start of the app asks for the window, or for an Agent Screen in it (Home.ask_for)."""
+        self.show()
+        try:
+            self.window.run_js("refresh()")
+        except Exception as e:              # the page asks by itself in two seconds
+            logger.info("the page was not told: %r", e)
 
     def show(self) -> None:
         self.watch.visible = True
@@ -183,6 +192,7 @@ class App:
     def _hide(self) -> None:
         self.window.hide()
         self.watch.visible = False
+        self.watch.screens.give()           # an agent must not wait for someone who has left
         if not self._told_of_tray:
             self._told_of_tray = True
             self.tell(TITLE, "It goes on here by the clock. Right-click to quit.")
@@ -274,12 +284,15 @@ class App:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="autocua_desktop", description="Run and watch the AutoCua MCP server.")
     parser.add_argument("--hidden", action="store_true", help="start with only the icon by the clock")
+    parser.add_argument("--screen", type=int, help="show the Agent Screen of this process")
     parser.add_argument("--home", help="the folder with .env and AutoCua_data")
     given = parser.parse_args()
 
     from .home import Home
 
     home = Home(given.home)
+    if given.screen:
+        home.ask_for(given.screen)
     only = Only(home.folder)
     if not only.first:
         if not given.hidden:
@@ -290,7 +303,7 @@ def main() -> int:
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AutoCua.Control")
     try:
         app = App(home, given.hidden)
-        only.when_called(app.show)
+        only.when_called(app.called)
         app.run()
         return 0
     except Exception as e:

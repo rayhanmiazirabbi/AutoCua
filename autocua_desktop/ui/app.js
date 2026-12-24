@@ -121,7 +121,7 @@ const going = () => (S.control?.runs || []).filter(r => r.status === "running");
 // ---- acts that more than one page has
 
 async function stopServer(restart) {
-  const runs = going().length, screen = S.control?.agent_screen?.running;
+  const runs = going().length, screen = screens().some(x => x.pid === S.control?.pid);
   const lost = [runs && many(runs, "agent run") + " will end", screen && "the Agent Screen and the apps on it will close"].filter(Boolean).join(", and ");
   if (lost && !await sure(restart ? "Restart the server?" : "Stop the server?", lost[0].toUpperCase() + lost.slice(1) + ".", restart ? "Restart" : "Stop")) return;
   await ask(restart ? "server_restart" : "server_stop");
@@ -142,7 +142,7 @@ const PAGES = {
   tunnel: { name: "Public address", draw: tunnel, dot: () => TUNNEL[S.tunnel?.state]?.[1] },
   tokens: { name: "Tokens", draw: tokensPage },
   connect: { name: "Connect a client", draw: connectPage, gap: true },
-  screen: { name: "Agent Screen", draw: screen, dot: () => S.control?.agent_screen?.running ? "live" : null },
+  screen: { name: "Agent Screen", draw: screen, dot: () => screens().some(x => x.turn === "user") ? "warn" : screens().length ? "live" : null },
   runs: { name: "Runs", draw: runs, dot: () => going().length ? "live" : null },
   activity: { name: "Activity", draw: activity },
   rules: { name: "Rules", draw: rules, gap: true },
@@ -150,7 +150,7 @@ const PAGES = {
   logs: { name: "Logs", draw: logs },
   settings: { name: "Settings", draw: settings },
 };
-let page = "overview", leave = [];
+let page = "overview", leave = [], around = [];
 
 function go(name) {
   leave.forEach(f => f()); leave = []; parts = [];
@@ -158,8 +158,10 @@ function go(name) {
   const root = $("page");
   root.replaceChildren();
   root.append(...[PAGES[name].draw()].flat(9).filter(Boolean));
+  root.classList.toggle("wide", name === "screen");
   root.scrollTop = 0;
   for (const b of $("nav").querySelectorAll("button")) b.dataset.page === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+  around.forEach(part => part.follow());
 }
 /** Repeat something as long as this page is open. */
 function every(ms, work) {
@@ -183,13 +185,13 @@ function overview() {
   });
   return [
     head("Overview", "What an AI client reaches on this computer, and how.", live(() => [S.server?.state], serverButtons)),
-    live(() => [S.server?.state, S.server?.auth, S.tunnel, S.safety?.stopped, S.control?.agent_screen, going().length, S.url], () => {
-      const s = S.server?.state, screen = S.control?.agent_screen;
+    live(() => [S.server?.state, S.server?.auth, S.tunnel, S.safety?.stopped, screens().length, going().length, S.url], () => {
+      const s = S.server?.state, open = screens().length;
       return h("div.path", { role: "group", "aria-label": "The way of a request" },
         link("tunnel", TUNNEL[S.tunnel?.state]?.[1], "Public address", S.tunnel?.url ? S.tunnel.url.replace("https://", "") : S.tunnel?.state === "starting" ? "Connecting" : "Off: only this computer"),
         link("tokens", !on() ? "" : S.server.auth ? "live" : "bad", "Token check", !on() ? "Waits for the server" : S.server.auth ? "Only with a token" : "Open to everyone"),
         link("server", SERVER[s]?.[1], "MCP server", s === "on" ? S.url.replace("http://", "").replace("/mcp", "") : SERVER[s]?.[0] || "Looking"),
-        link("screen", S.safety?.stopped ? "bad" : on() ? "live" : "", "This computer", S.safety?.stopped ? "Agents are stopped" : going().length ? many(going().length, "agent run") + " going" : screen?.running ? "Agent Screen is open" : "Agents may act"));
+        link("screen", S.safety?.stopped ? "bad" : on() ? "live" : "", "This computer", S.safety?.stopped ? "Agents are stopped" : going().length ? many(going().length, "agent run") + " going" : open ? (open > 1 ? many(open, "Agent Screen") + " are open" : "Agent Screen is open") : "Agents may act"));
     }),
     h("div.two", card("Calls in the last 24 hours", null, chart), card("Clients", null, callers)),
     card("Latest actions", null, latest, h("div.actions", btn("Show all", () => go("activity"), "quiet"))),
@@ -357,37 +359,161 @@ function connectPage() {
   ];
 }
 
+const TURN = { user: ["You have it", "warn"], taking: ["Handing over to you", "warn"], working: ["Agent is working", "live"], idle: ["Agent is not acting", ""] };
+const screens = () => S.screens || [];
+const calls_it = x => x.who || `Agent Screen ${screens().indexOf(x) + 1}`;
+const turnOf = x => tag(...(TURN[x.turn] || [x.turn, ""]), true);
+const mine = x => x?.turn === "user" && x.here;
+let chosen = null, drawn = "";      // the Agent Screen that is open, by its process; what the page was drawn for
+let wanted = null;                  // the one a click on a notice asked for, till it is on the list
+
+/** Which view the page is to show: one screen, a grid of them, or that there is none. */
+function screenView() {
+  const all = screens();
+  if (chosen && !all.some(x => x.pid === chosen)) { if (S.ready) chosen = null; }
+  if (all.length === 1) chosen = all[0].pid;
+  return JSON.stringify(chosen || all.map(x => x.pid));
+}
+
 function screen() {
-  const picture = h("img", { alt: "What is on the Agent Screen now" }), frame = h("div.screen", "Looking");
-  const say = text => { if (frame.textContent !== text || frame.firstChild === picture) frame.replaceChildren(text); };
-  every(600, async over => {
-    const a = S.control?.agent_screen;
-    if (!on()) return say("The server is off");
-    if (S.server.older) return say("Restart the server to see its Agent Screen here");
-    if (!a) return;
-    if (!a.running) return say(a.error || "The Agent Screen is off");
-    const { jpeg } = await ask("picture", Math.min(1920, Math.round(frame.clientWidth * devicePixelRatio)));
-    if (over() || !jpeg) return;
-    picture.src = "data:image/jpeg;base64," + jpeg;
+  drawn = screenView();
+  return chosen ? oneScreen(chosen) : screens().length ? allScreens() : noScreen();
+}
+
+const whenStarted = () => card("When an agent starts one", "Counts with the server's next start.", live(() => S.server_settings, () =>
+  row("Tell me by", null, pick("Tell me by", [["", "A silent notice"], ["1", "Opening it here"], ["0", "Nothing"]], S.server_settings?.AUTOCUA_AGENT_SCREEN_VIEWER, v => ask("set_server", "AUTOCUA_AGENT_SCREEN_VIEWER", v)))));
+
+function noScreen() {
+  return [
+    head("Agent Screen", "A desktop of the agents' own. What they do there does not touch your mouse, keyboard or windows.", live(() => [S.server?.state, S.server?.older], () =>
+      btn("Start it", () => ask("screen_start"), "main", { disabled: !on() || !!S.server.older }))),
+    h("div.screen", live(() => [S.ready, on(), S.server?.older], () => !S.ready ? "Looking" : !on() ? "The server is off" : S.server.older ? "Restart the server to use its Agent Screen here" : "No Agent Screen is open")),
+    whenStarted(),
+  ];
+}
+
+function allScreens() {
+  const all = screens().map(x => x.pid), pictures = new Map(all.map(pid => [pid, h("img", { alt: "" })]));
+  const now = pid => screens().find(x => x.pid === pid);
+  for (const pid of all) every(1000, async over => {
+    const { jpeg } = await ask("screen_small", pid, Math.round(420 * devicePixelRatio));
+    if (!over() && jpeg) pictures.get(pid).src = "data:image/jpeg;base64," + jpeg;
+  });
+  return [
+    head("Agent Screens", `${many(all.length, "screen")} at work. Open one to watch it closely or take it over.`),
+    h("div.tiles", all.map(pid => h("button.tile", { type: "button", "data-k": "tile" + pid, onclick: () => { chosen = pid; go("screen"); } },
+      h("span.screen", { style: `aspect-ratio:${now(pid).size.join("/")}` }, pictures.get(pid)),
+      live(() => { const x = now(pid); return x && [x.who, x.purpose, x.doing, x.turn]; }, () => { const x = now(pid); return x && [h("span.name", h("b", calls_it(x)), turnOf(x)), h("span.hint", x.purpose || x.doing || "Nothing was said about what it is for")]; })))),
+    whenStarted(),
+  ];
+}
+
+function oneScreen(pid) {
+  const now = () => screens().find(x => x.pid === pid), size = now()?.size || [16, 9];
+  const picture = h("img", { alt: "What is on this Agent Screen now", draggable: "false" });
+  const frame = h("div.screen.big", { style: `aspect-ratio:${size.join("/")};--shape:${size[0] / size[1]}`, role: "application", tabindex: "-1", "aria-label": "Agent Screen" }, "Looking");
+  let seen = 0;
+  every(5, async over => {
+    const edge = Math.min(2560, Math.max(640, Math.ceil(frame.clientWidth * devicePixelRatio / 160) * 160));
+    const told = await ask("screen_film", pid, edge, seen).catch(() => ({ hidden: true }));
+    if (over()) return;
+    if (told.hidden) return new Promise(r => setTimeout(r, 700));
+    seen = told.seen;
+    if (!told.jpeg) return;
+    picture.src = "data:image/jpeg;base64," + told.jpeg;
+    await picture.decode().catch(() => {});
     if (frame.firstChild !== picture) frame.replaceChildren(picture);
   });
-  const act = (name, said) => async () => { await ask("agent_screen", name); if (said) toast(said); };
+  const send = hands(pid, frame, picture, () => mine(now()));
+  const give = async () => { await ask("screen_give"); toast("Handed back. The agent goes on."); };
+  frame.give = () => give().catch(complain).finally(refresh);
+  const take = async () => { await ask("screen_take", pid); frame.focus(); };
+  const whole = async () => {
+    if (await sure("Take the whole screen?", "Your own screen changes to this Agent Screen, on all monitors, with your real mouse and keyboard. Click the white button at the bottom there to come back.", "Take it", "main")) await ask("screen_whole", pid);
+  };
+  const close = async () => { if (await sure("Close this Agent Screen?", "The apps on it end, and unsaved work in them is lost.", "Close it")) { await ask("screen_close", pid); toast("The Agent Screen is closed"); } };
   return [
-    head("Agent Screen", "A desktop of the agents' own. What they do there does not touch your mouse, keyboard or windows.", live(() => [S.server?.state, S.server?.older, S.control?.agent_screen?.running], () => {
-      const can = on() && !S.server.older;
-      return S.control?.agent_screen?.running ? [btn("Watch and take over", act("show"), "main"), btn("Close it", async () => { if (await sure("Close the Agent Screen?", "The apps on it end, and unsaved work in them is lost.", "Close it")) await act("stop", "The Agent Screen is closed")(); }, "danger")]
-        : btn("Start it", act("start"), "main", { disabled: !can });
-    })),
-    frame,
-    live(() => { const a = S.control?.agent_screen; return a && [a.running, a.turn, a.who, a.purpose, a.doing, a.opened, Math.floor((a.quiet_seconds || 0) / 15)]; }, () => {
-      const a = S.control?.agent_screen;
-      if (!a?.running) return null;
-      const turn = { user: ["You have it", "warn"], taking: ["Handing over to you", "warn"], working: ["Agent is working", "live"], idle: ["Agent is not acting", ""] }[a.turn] || [a.turn, ""];
-      return card(null, null, row(a.who || "No agent yet", a.purpose || a.doing || "Nothing was said about what it is for", tag(turn[0], turn[1], true)), row("Doing", null, h("span.hint", (a.doing || "Nothing") + (a.quiet_seconds > 60 ? `, ${span(a.quiet_seconds)} ago` : ""))), row("Open apps", null, h("span.hint", a.opened.join(", ") || "None")));
+    live(() => { const x = now(); return x && [x.who, x.purpose, x.turn, x.here, screens().length]; }, () => {
+      const x = now();
+      if (!x) return null;
+      const free = x.turn === "working" || x.turn === "idle";
+      return head(calls_it(x), x.purpose || "A desktop of the agent's own. What it does there does not touch your mouse, keyboard or windows.",
+        screens().length > 1 && btn("All screens", () => { chosen = null; go("screen"); }),
+        mine(x) ? btn("Hand back", give, "main") : btn("Take over", take, "main", { disabled: !free }),
+        btn("Whole screen", whole, "", { disabled: !free && !mine(x) }), btn("Close it", close, "danger", { disabled: !free && !mine(x) }));
     }),
-    card("When an agent starts it", "Counts with the server's next start.", live(() => S.server_settings, () =>
-      row("Tell me by", null, pick("Tell me by", [["", "A silent notice"], ["1", "Opening the viewer"], ["0", "Nothing"]], S.server_settings?.AUTOCUA_AGENT_SCREEN_VIEWER, v => ask("set_server", "AUTOCUA_AGENT_SCREEN_VIEWER", v))))),
+    frame,
+    live(() => { const x = now(); return x && [x.turn, x.here, x.windows]; }, () => {
+      const x = now(), has = mine(x);
+      frame.classList.toggle("mine", !!has);
+      frame.setAttribute("tabindex", has ? "0" : "-1");
+      return x && h("div.windows", { role: "group", "aria-label": "Open windows" }, x.windows.map(w => h("button", { type: "button", "aria-pressed": String(w.front), class: w.minimized ? "small" : "", disabled: !has, title: has ? w.title : "Take over to change windows",
+        "data-k": "w" + w.id, onclick: () => { send({ do: "bring", id: w.id }); frame.focus(); } }, w.title)),
+        h("span.hint", has ? "Click, drag, scroll and type on the picture. Ctrl+Alt+Backspace hands it back." : x.windows.length ? "" : "No window is open there"));
+    }),
+    live(() => { const x = now(); return x && [x.turn, x.doing, x.opened, Math.floor((x.quiet || 0) / 15)]; }, () => {
+      const x = now();
+      return x && card(null, null, row("Agent", null, turnOf(x)), row("Doing", null, h("span.hint", (x.doing || "Nothing") + (x.quiet > 60 ? `, ${span(x.quiet)} ago` : ""))), row("Open apps", null, h("span.hint", x.opened.join(", ") || "None")));
+    }),
+    whenStarted(),
   ];
+}
+
+/** The user's mouse and keyboard over the picture, sent on while they have the screen. Gives what sends one more thing. */
+function hands(pid, frame, picture, may) {
+  let queue = [], sending = false, press = null;
+  async function flush() {
+    if (sending) return;
+    sending = true;
+    try {
+      while (queue.length) for (const why of new Set((await ask("screen_act", pid, queue.splice(0))).failed)) toast(why, true);
+    } catch (e) { queue = []; complain(e); } finally { sending = false; }
+  }
+  function send(event) {              // what waits is put together, so that a slow app is not run after
+    const last = queue[queue.length - 1];
+    if (event.do === "move" && last?.do === "move") queue[queue.length - 1] = event;
+    else if (event.do === "wheel" && last?.do === "wheel") { last.dy += event.dy; last.dx += event.dx; }
+    else if (event.do === "text" && last?.do === "text") last.text += event.text;
+    else queue.push(event);
+    flush();
+  }
+  const at = e => { const box = picture.getBoundingClientRect(); return { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height, shift: e.shiftKey, ctrl: e.ctrlKey }; };
+  const listen = (to, name, work, more) => { to.addEventListener(name, work, more); leave.push(() => to.removeEventListener(name, work, more)); };
+  listen(frame, "mousedown", e => {
+    if (!may() || !picture.isConnected || (e.button !== 0 && e.button !== 2)) return;
+    e.preventDefault();
+    frame.focus({ preventScroll: true });
+    press = { at: at(e), from: [e.clientX, e.clientY], button: e.button, count: e.detail % 2 ? 1 : 2, drags: false };
+  });
+  listen(window, "mousemove", e => {
+    if (!press || press.button !== 0) return;
+    if (!press.drags && Math.hypot(e.clientX - press.from[0], e.clientY - press.from[1]) > 4) { press.drags = true; send({ do: "down", ...press.at }); }
+    if (press.drags) send({ do: "move", ...at(e) });
+  });
+  listen(window, "mouseup", e => {
+    if (!press || e.button !== press.button) return;
+    const { drags, at: place, button, count } = press;
+    press = null;
+    send(drags ? { do: "up", ...at(e) } : { do: "click", ...place, button, count });
+  });
+  listen(frame, "contextmenu", e => { if (may()) e.preventDefault(); });
+  listen(frame, "wheel", e => {
+    if (!may()) return;
+    e.preventDefault();
+    const unit = e.deltaMode ? 40 : 1.2;    // a notch is 100 pixels or 3 lines here, and 120 there
+    send({ do: "wheel", ...at(e), dy: Math.round(e.deltaY * unit), dx: Math.round(e.deltaX * unit) });
+  }, { passive: false });
+  listen(frame, "keydown", e => {
+    if (!may() || e.isComposing || e.metaKey || /^(Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|ScrollLock|Dead|Process|Unidentified)$/.test(e.key)) return;
+    e.preventDefault();
+    if (e.ctrlKey && e.altKey && e.key === "Backspace") return frame.give();
+    if (e.repeat && queue.length > 3) return;
+    const types = [...e.key].length === 1;
+    if (types && ((!e.ctrlKey && !e.altKey) || e.getModifierState("AltGraph"))) return send({ do: "text", text: e.key });
+    const plain = /^(?:Key|Digit)(.)$/.exec(e.code)?.[1] || { " ": "space", "+": "plus", ContextMenu: "menu" }[e.key] || e.key;
+    send({ do: "key", key: [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift", plain.toLowerCase()].filter(Boolean).join("+") });
+  });
+  return send;
 }
 
 function runs() {
@@ -504,12 +630,12 @@ function frame() {
   const keep = parts; parts = [];
   $("halt").append(live(() => [S.safety?.stopped, S.hotkey], () => S.safety?.stopped ? btn("Let agents act again", async () => { await ask("resume"); toast("Agents may act again"); }, "main")
     : [btn("Stop all agents", async () => { const t = await ask("stop_all"); toast(t.ended ? `Stopped. ${many(t.ended, "process", "processes")} ended.` : "Stopped. Agents can do nothing now."); }, "danger"), S.hotkey && h("p", `or press ${S.hotkey}`)]));
-  $("banner").append(live(() => [S.safety?.stopped, S.safety?.by, S.server?.restart, on() && S.server.auth === false], () => S.safety?.stopped ? h("div.bad", h("span", `Agents are stopped${S.safety.by ? ` by ${S.safety.by}` : ""}. Every tool call is refused until you let them act again.`))
+  $("banner").append(live(() => [S.safety?.stopped, S.safety?.by, S.server?.restart, on() && S.server.auth === false, page === "screen" && chosen, screens().find(mine)?.pid], () => S.safety?.stopped ? h("div.bad", h("span", `Agents are stopped${S.safety.by ? ` by ${S.safety.by}` : ""}. Every tool call is refused until you let them act again.`))
     : on() && S.server.auth === false ? h("div.bad", h("span", "The server asks for no token. Anyone who reaches it can use this computer."))
+    : screens().some(x => mine(x) && !(page === "screen" && chosen === x.pid)) ? h("div", h("span", "You still have an Agent Screen. Its agent waits for you."), btn("Go to it", () => { chosen = screens().find(mine).pid; go("screen"); }), btn("Hand it back", () => ask("screen_give")))
     : S.server?.restart ? h("div", h("span", "Settings or keys changed since the server started."), btn("Restart it now", () => stopServer(true))) : null));
   around = parts; parts = keep;
 }
-let around = [];
 const dark = matchMedia("(prefers-color-scheme: dark)");
 function paint() {
   const theme = S.settings?.theme || "system";
@@ -525,6 +651,9 @@ async function refresh() {
     S = await ask("state");
     if (!S.ready) return setTimeout(refresh, 120);
     paint();
+    if (S.open) wanted = S.open;
+    if (wanted && screens().some(x => x.pid === wanted)) { chosen = wanted; wanted = null; go("screen"); }
+    else if (S.open || (page === "screen" && drawn !== screenView())) go("screen");
     for (const part of [...around, ...parts]) part.follow();
     for (const b of $("nav").querySelectorAll("button")) { const dot = b.querySelector(".dot"), kind = PAGES[b.dataset.page].dot?.(); if (dot) { dot.hidden = !kind; dot.className = "dot " + (kind || ""); } }
   } catch (e) { console.error(e); } finally { asking = false; }

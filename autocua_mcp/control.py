@@ -7,7 +7,6 @@ not hold here, for it is the user who acts; no tool is reached this way."""
 from __future__ import annotations
 
 import hmac
-import io
 import os
 import time
 from typing import Any
@@ -53,23 +52,7 @@ def refusal(request: Request) -> Response | None:
     return None
 
 
-def _screen() -> dict[str, Any]:
-    from AutoCua.agent_screen.windows import turns, viewer
-    from AutoCua.agent_screen.windows.service import running
-
-    screen = running()
-    if screen is None:
-        return {"running": False}
-    who, purpose, doing, quiet = turns.told()
-    return {"running": True, "size": [screen.screen["width"], screen.screen["height"]], "turn": turns.state(), "who": who,
-            "purpose": purpose, "doing": doing, "quiet_seconds": round(quiet), "opened": screen.opened(), "viewer": viewer.status()["open"]}
-
-
 def _state() -> dict[str, Any]:
-    try:
-        screen = _screen()
-    except Exception as exc:
-        screen = {"running": False, "error": f"{type(exc).__name__}: {exc}"}
     with STATE.jobs_lock:
         runs = [STATE.job_snapshot(job) for job in STATE.jobs.values()]
     for run in runs:
@@ -79,7 +62,7 @@ def _state() -> dict[str, Any]:
         shell = list(jobs._jobs.values())
     return {"version": MCP_WRAPPER_VERSION, "pid": os.getpid(), "started": _started, "home": str(BASE_DIR), "data_dir": str(DATA_DIR), **_facts,
             "refused": _gatekeeper.refused if _gatekeeper else 0, "refused_at": _gatekeeper.refused_at if _gatekeeper else None,
-            "agent_screen": screen, "runs": runs, "shell_jobs": [job.told() for job in shell]}
+            "runs": runs, "shell_jobs": [job.told() for job in shell]}
 
 
 def _route(path: str, method: str = "GET"):
@@ -91,7 +74,7 @@ def _route(path: str, method: str = "GET"):
             try:
                 given = await request.json() if method == "POST" and await request.body() else dict(request.query_params)
                 told = await anyio.to_thread.run_sync(work, given if isinstance(given, dict) else {})
-                return told if isinstance(told, Response) else JSONResponse({"ok": True, **told})
+                return JSONResponse({"ok": True, **told})
             except (ValueError, RuntimeError) as exc:
                 return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
             except Exception as exc:
@@ -106,44 +89,27 @@ def _get_state(_given: dict[str, Any]) -> dict[str, Any]:
     return _state()
 
 
-@_route("/control/agent_screen/picture")
-def _picture(given: dict[str, Any]) -> Response:
-    """What is on the Agent Screen now. It does not count as an agent's turn, and presses nothing there."""
-    from AutoCua.agent_screen.windows.service import running
-
-    screen = running()
-    if screen is None:
-        return Response(status_code=204)
-    picture = screen.shot(artwork=False)
-    edge = max(200, min(2560, int(given.get("width") or 1280)))
-    picture.thumbnail((edge, edge))
-    out = io.BytesIO()
-    picture.save(out, "JPEG", quality=80)
-    return Response(out.getvalue(), media_type="image/jpeg")
-
-
 @_route("/control/agent_screen", "POST")
 def _screen_do(given: dict[str, Any]) -> dict[str, Any]:
-    from AutoCua.agent_screen.windows import turns, viewer
-    from AutoCua.agent_screen.windows import service
+    """Start or close this server's own Agent Screen. The rest goes by AutoCua/agent_screen/windows/link.py, for an agent's
+    run has one, too."""
+    from AutoCua.agent_screen.windows import service, turns
 
     act = given.get("action")
-    if act in ("start", "show"):
+    if act == "start":
         with STATE.agent_screen_lock:
             service.agent_screen()
             STATE.ensure_agent_screen_view()
-            if act == "show" and not viewer.show(front=True):
-                raise RuntimeError("The viewer could not be opened.")
     elif act == "stop":
         if turns.user_there():
-            raise RuntimeError("You have the Agent Screen now. Hand it back with the white button first.")
+            raise RuntimeError("Hand the Agent Screen back first.")
         with STATE.agent_screen_lock:
             left = service.stop() or []
             STATE.agent_screen_view = None
             STATE.agent_screen_scan_id = ""
         return {"left_running": left}
     else:
-        raise ValueError("action is start, show or stop")
+        raise ValueError("action is start or stop")
     return {}
 
 

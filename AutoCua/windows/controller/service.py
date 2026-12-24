@@ -25,6 +25,7 @@ from ..engine.capture import grab
 from ..engine.verify import Verdict, element_text, wait_for_text
 from ..safety import StopFlag, exe_at, exe_of, guarded
 from ..safety.guard import Refused
+from ...agent_screen.windows import turns
 from ...agent_screen.windows.turns import user_there
 
 # Interception mouse constants for UIPI-protected windows
@@ -225,7 +226,6 @@ def _restore_clipboard(saved, only_if_sequence=None):
 # app that Windows draws larger, Windows itself changes the point of a message
 # on its way there (measured), so nothing is converted here.
 _dwmapi = ctypes.WinDLL("dwmapi")
-_AGENT_SCREEN_DESKTOP = "AutoCuaAgent"    # the second desktop's name (DESKTOP in agent_screen/windows/Win_CUA.rs)
 
 _WM_CANCELMODE, _WM_MOUSEACTIVATE, _WM_NCHITTEST, _WM_NCLBUTTONDBLCLK = 0x001F, 0x0021, 0x0084, 0x00A3
 _WM_KEYDOWN, _WM_KEYUP, _WM_SYSCOMMAND, _MN_GETHMENU, _WM_GETTITLEBARINFOEX = 0x0100, 0x0101, 0x0112, 0x01E1, 0x033F
@@ -317,6 +317,12 @@ class _NotDone(Exception):
     say why, for the model."""
 
 
+def _agent_screen_desktop():
+    """The second desktop's name: each process has a desktop of its own (desktop_name in Win_CUA.rs)."""
+    from ...agent_native import agent_screen
+    return agent_screen.desktop()
+
+
 def _on_second_desktop(work, limit=30, parked=False):
     """Run work() on a thread of its own that has joined the agent's desktop, and give back what it gives. A
     window takes messages only from a thread of its own desktop, and the app's own threads are on yours.
@@ -324,10 +330,12 @@ def _on_second_desktop(work, limit=30, parked=False):
     (hotkey/service.py) and the scan (AgentScreenScanner in windows/tree/element.py). With `parked`, the
     thread stays on the user's desktop: a Store app kept off the user's screen has its window there (the
     parked apps of agent_screen/windows/service.py), and is worked in from there, in the same way. Not while
-    the user has the Agent screen (agent_screen/windows/turns.py)."""
+    the user has the Agent screen (agent_screen/windows/turns.py), but for what they do there themselves
+    from the control app (agent_screen/windows/hands.py): work() is then theirs, too."""
     if user_there():
         raise _NotDone("the user has taken the Agent screen over")
-    desk = None if parked else _user32.OpenDesktopW(_AGENT_SCREEN_DESKTOP, 0, False, 0x10000000)
+    users = turns.is_users_hand()
+    desk = None if parked else _user32.OpenDesktopW(_agent_screen_desktop(), 0, False, 0x10000000)
     if not desk and not parked:
         raise _NotDone("the second desktop is not there")
     out = {}
@@ -337,7 +345,8 @@ def _on_second_desktop(work, limit=30, parked=False):
             _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))    # counts in real pixels, as the scan does
             if desk and not _user32.SetThreadDesktop(desk):
                 raise _NotDone("the second desktop could not be joined: " + ctypes.FormatError(ctypes.get_last_error()))
-            out["value"] = work()
+            with turns.users_hand() if users else contextlib.nullcontext():
+                out["value"] = work()
         except BaseException as e:
             out["error"] = e
 
@@ -908,26 +917,28 @@ def _agent_screen_bring_forward(top):
             _user32.SetWindowPos(hwnd, ctypes.c_void_p(-2), 0, 0, 0, 0, keep)       # plain again
 
 
-def _agent_screen_post_click(target, x, y, clicks, right=False):
+def _agent_screen_post_click(target, x, y, clicks, right=False, second=False, held=0):
     """The mouse messages of one, two or three left clicks at a point, POSTED to the window that takes
     them, all at once: the pointer comes there, and for each click the button goes down and up. The second
     press of a double click is the "double click" message for a window that asks for those, as Windows
     makes it from a real one: two plain clicks never became a double click on a classic control, and a
     "double click" alone is a single click to Chromium (both measured).
     A right click is the right button down and up. On its "up" the app (or Windows for it) asks the window
-    for its menu, as after a real one."""
+    for its menu, as after a real one.
+    With `second`, only the second press of a double click: the user's first one went before it. `held`: the
+    marks of the keys they hold, as a mouse message carries them (4: Shift, 8: Ctrl)."""
     at = wintypes.POINT(x, y)
     _user32.ScreenToClient(target, ctypes.byref(at))            # counted from the corner of the window's inside
     word = _agent_screen_word(at.x, at.y)
     doubles = _user32.GetClassLongPtrW(target, -26) & 0x0008    # its class asks for "double click" messages
-    _agent_screen_post(target, _WM_MOUSEMOVE, 0, word)
+    _agent_screen_post(target, _WM_MOUSEMOVE, held, word)
     if right:
-        _agent_screen_post(target, _WM_RBUTTONDOWN, 2, word)  # 2: the right button is down
-        _agent_screen_post(target, _WM_RBUTTONUP, 0, word)
+        _agent_screen_post(target, _WM_RBUTTONDOWN, 2 | held, word)  # 2: the right button is down
+        _agent_screen_post(target, _WM_RBUTTONUP, held, word)
         return
-    for click in range(1, clicks + 1):
-        _agent_screen_post(target, _WM_LBUTTONDBLCLK if click == 2 and doubles else _WM_LBUTTONDOWN, 1, word)
-        _agent_screen_post(target, _WM_LBUTTONUP, 0, word)    # always with its "up": a press alone leaves the button held down
+    for click in range(2 if second else 1, clicks + 1):
+        _agent_screen_post(target, _WM_LBUTTONDBLCLK if click == 2 and doubles else _WM_LBUTTONDOWN, 1 | held, word)
+        _agent_screen_post(target, _WM_LBUTTONUP, held, word)    # always with its "up": a press alone leaves the button held down
 
 
 def _agent_screen_title_bar(hwnd):
@@ -1134,7 +1145,7 @@ def _agent_screen_press_at(top, x, y, right=False, within=None, twice=False, foc
         comtypes.CoUninitialize()
 
 
-def _agent_screen_click_part(top, target, part, x, y, clicks, takes, right=False):
+def _agent_screen_click_part(top, target, part, x, y, clicks, takes, right=False, second=False, held=0):
     """The click, once the window that takes it and its part there are known. `takes` is the window its
     mouse messages go to (_agent_screen_close_pop_ups). Gives what was done."""
     title, on_screen = _agent_screen_title(top), _agent_screen_word(x, y)
@@ -1207,7 +1218,7 @@ def _agent_screen_click_part(top, target, part, x, y, clicks, takes, right=False
         return _agent_screen_press_at(top, x, y, right, target, twice=clicks > 1)
     if _agent_screen_is_winui(target):
         # WinUI content: what is drawn in it takes no mouse messages.
-        if clicks > 1:
+        if clicks > 1 and not second:
             raise _NotDone(f"only a single click can be made in {title} on the Agent screen so far: it is a WinUI app, "
                            "which is pressed, not clicked")
         _agent_screen_bring_forward(top)
@@ -1225,18 +1236,19 @@ def _agent_screen_click_part(top, target, part, x, y, clicks, takes, right=False
         _agent_screen_bring_forward(top)
     global _agent_screen_clicked
     _agent_screen_clicked = takes
-    _agent_screen_post_click(takes, x, y, clicks, right)
+    _agent_screen_post_click(takes, x, y, clicks, right, second, held)
     return "right click" if right else ("clicked", "double click", "triple click")[clicks - 1]
 
 
-def _agent_screen_click(x, y, clicks=1, right=False):
+def _agent_screen_click(x, y, clicks=1, right=False, second=False, held=0):
     """One, two or three left clicks at a point of the second desktop, on what is there now. It runs on a
     thread that has joined that desktop (_on_second_desktop). Gives what was done, in a few words.
 
     The window is found as for a real click: the top one at the point, and inside it the window that takes
     it (_agent_screen_window_at). Told in words (_NotDone), with nothing clicked: a window that waits for its dialog
     (a posted click DOES press a control of such a window, and a greyed-out control too, where a real click
-    cannot: measured), an app that does not answer, and a greyed-out control."""
+    cannot: measured), an app that does not answer, and a greyed-out control. `second`, `held`: a click of the
+    user's own (_agent_screen_post_click)."""
     for top in _agent_screen_windows():
         if not _agent_screen_holds(top, x, y) or _agent_screen_click_through(top):
             continue
@@ -1261,7 +1273,7 @@ def _agent_screen_click(x, y, clicks=1, right=False):
         if target == top:
             part = _agent_screen_title_bar_part(top, x, y, part)
         takes = _agent_screen_close_pop_ups(target)
-        return _agent_screen_click_part(top, target, part, x, y, clicks, takes, right)
+        return _agent_screen_click_part(top, target, part, x, y, clicks, takes, right, second, held)
     raise _NotDone("there is no window at that place")
 
 
@@ -1668,7 +1680,7 @@ def _agent_screen_push_guard(done):
     between = ("import subprocess, sys; quiet = subprocess.DEVNULL; "
                "subprocess.Popen(sys.argv[1:], creationflags=0x08000200, stdin=quiet, stdout=quiet, stderr=quiet)")
     command = [sys.executable, "-I", "-c", between, sys.executable, "-I", "-c", _PUSH_GUARD, str(os.getpid()), done,
-               _AGENT_SCREEN_DESKTOP]
+               _agent_screen_desktop()]
     up = _kernel32.CreateEventW(None, True, False, done + "-up")                 # the guard sets it once it watches
     try:
         for flags in (0x08000000 | 0x01000000, 0x08000000):     # no window; and out of this app's job, where allowed
@@ -1984,7 +1996,7 @@ def _agent_screen_push(app=None, stop_event=None):
     if app:
         return _agent_screen_push_app(app, stop_event)
     home = _user32.OpenDesktopW("Default", 0, False, 0x0100)                     # the right to switch back to it
-    desk = _user32.OpenDesktopW(_AGENT_SCREEN_DESKTOP, 0, False, 0x10000000)
+    desk = _user32.OpenDesktopW(_agent_screen_desktop(), 0, False, 0x10000000)
     done_name = f"AutoCuaPushScreen-{os.getpid()}-{time.monotonic_ns()}"
     done = _kernel32.CreateEventW(None, True, False, done_name)                  # set once the visit is over
     ready, state, thread, switched = threading.Event(), {"ok": False, "error": "", "hwnd": None}, None, False

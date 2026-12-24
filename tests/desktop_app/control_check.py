@@ -2,8 +2,8 @@
 
     control_check.py --home DIR         DIR has a .env with AUTOCUA_MCP_PORT of a free port. Never the live one's folder.
 
-AutoCua with its compiled module has to be importable. With --screen it also opens the Agent Screen: only where its desktop
-has a name of its own, for the live server's is shared by all.
+AutoCua with its compiled module has to be importable. With --screen it also opens the Agent Screen; screens_check.py checks
+more of that.
 """
 import argparse
 import json
@@ -90,10 +90,10 @@ try:
     say("resumed", not api.state()["safety"]["stopped"])
 
     if given.screen:
-        say("Agent Screen starts", (r := api.agent_screen("start"))["ok"] and api.state()["control"]["agent_screen"]["running"], r)
-        time.sleep(1)
-        say("its picture", (p := api.picture(800))["ok"] and len(p["jpeg"] or "") > 1000, p)
-        say("Agent Screen ends", (r := api.agent_screen("stop"))["ok"] and not api.state()["control"]["agent_screen"]["running"], r)
+        say("Agent Screen starts", (r := api.screen_start())["ok"] and len(api.state()["screens"]) == 1, r)
+        one = api.state()["screens"][0]["pid"]
+        say("its picture", (p := api.screen_small(one, 800))["ok"] and len(p["jpeg"] or "") > 1000, p)
+        say("Agent Screen ends", (r := api.screen_close(one))["ok"] and not api.state()["screens"], r)
 
     import psutil
 

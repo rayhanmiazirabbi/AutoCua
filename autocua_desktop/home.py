@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +100,21 @@ class Home:
             new = {**self.settings, name: value}
             write_json(self.own / "settings.json", new)
             self.settings = new
+
+    # ---- which Agent Screen a click on a notice asked for: by a file, for the app that is open already is another process
+
+    def ask_for(self, screen: int) -> None:
+        write_json(self.own / "open.json", {"screen": screen, "at": time.time()})
+
+    def asked_for(self) -> int | None:
+        """The process whose Agent Screen is to be shown now. Said once."""
+        path = self.own / "open.json"
+        try:
+            told = json.loads(path.read_text(encoding="utf-8"))
+            path.unlink()
+            return int(told["screen"]) if time.time() - told["at"] < 60 else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     # ---- .env
 

@@ -26,13 +26,30 @@ _who = _purpose = _doing = ""       # the agent's name, what it said it is there
 _heard = time.monotonic()           # when an agent was last heard of
 
 
+_hand = threading.local()           # whether what this thread does there is the user's own doing
+
+
 class UserHasIt(RuntimeError):
     """The user has the Agent screen."""
 
 
 def user_there():
-    """Whether the user has the Agent screen now."""
-    return _there
+    """Whether the user has the Agent screen now: nothing but what they do themselves (users_hand) goes through."""
+    return _there and not is_users_hand()
+
+
+def is_users_hand():
+    return getattr(_hand, "users", False)
+
+
+@contextlib.contextmanager
+def users_hand():
+    """What this thread does there in a `with` is the user's own click or key, from the control app (hands.py)."""
+    before, _hand.users = is_users_hand(), True
+    try:
+        yield
+    finally:
+        _hand.users = before
 
 
 def visits():

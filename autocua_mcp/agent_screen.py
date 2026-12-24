@@ -67,9 +67,9 @@ def _wait_for_user() -> None:
 
 @mcp.tool()
 async def agent_screen_viewer(action: str = "show") -> CallToolResult:
-    """The live viewer of the Agent Screen on the user's own screen. They watch there without disturbing you, and can
-    take the Agent Screen over and hand it back. Offer it when you are stuck on something only they can do (a sign-in, a CAPTCHA).
-    `action`: show, status, or close (only the window: the Agent Screen goes on).
+    """The Agent Screen, live, on the user's own screen: in AutoCua Control, or a small viewer where that is not installed.
+    They watch there without disturbing you, and can take the Agent Screen over and hand it back. Offer it when you are stuck on something only they can do (a sign-in, a CAPTCHA).
+    `action`: show, status, or close (only the small viewer: the Agent Screen goes on, and AutoCua Control is the user's to close).
     Each answers with `viewer`: whether it is open, and `share`, how much of it is on the screen with nothing over it (1 is all). `turn`
     is user while they have taken the Agent Screen over. `user_active_since_shown` says whether a key or the mouse moved since it was
     last shown: only a sign that they are there. To be sure, ask with `user_ask`."""
@@ -88,7 +88,7 @@ async def agent_screen_viewer(action: str = "show") -> CallToolResult:
                 agent_screen()
                 good = viewer.show()
             _viewer_shown = time.monotonic()
-            for _ in range(40):                 # its window comes up on a thread of its own
+            for _ in range(200):                # the app may have to start first
                 if viewer.status()["open"]:
                     break
                 time.sleep(0.05)
@@ -110,7 +110,7 @@ async def agent_screen_viewer(action: str = "show") -> CallToolResult:
 
 @mcp.tool()
 async def agent_screen_start(purpose: str | None = None) -> CallToolResult:
-    """Start (or attach to) AutoCua's dedicated isolated Agent Screen desktop (`AutoCuaAgent`).
+    """Start (or attach to) AutoCua's dedicated isolated Agent Screen desktop.
     Pass `purpose`: one short line on what you are about to do there. The user reads it in a notice. No secrets in it.
     It stays open until `agent_screen_stop` or until the user closes it. Leave it open only to come back to it."""
 

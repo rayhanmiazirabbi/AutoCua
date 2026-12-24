@@ -84,11 +84,14 @@ class _StartedPrograms:
     # Never judged: the console's host comes and goes with every command, and File Explorer always hands
     # its start to another Explorer and ends.
     NOT_JUDGED = ("conhost.exe", "explorer.exe")
-    HERE, USERS = "AutoCuaAgent", "Default"                       # the two desktops, by name
+    USERS = "Default"                                             # the user's desktop, by name
     NOT_APPS = ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")
 
     def __init__(self):
         import psutil
+
+        from ...agent_screen.windows.service import _DESKTOP
+        self.HERE = _DESKTOP
         self._psutil = psutil
         self._seen = set(psutil.pids())
         self._new = {}              # process id: (its parent's id, its program file, the process), as they come
