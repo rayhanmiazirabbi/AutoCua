@@ -660,17 +660,19 @@ function voice() {
 
   // The user's own commands
   const DOES = { open: ["Open", "Program, file, folder or web address", "https://www.youtube.com"], keys: ["Press keys", "Keys", "Ctrl+Shift+T, Volume Up, Play"], type: ["Type a text", "Text", "Best regards"],
-    run: ["Run a command line", "Command line", "shutdown /s /t 60"], agent: ["Give an agent a task", "Task", "Write the daily report"] };
+    run: ["Run a command line", "Command line", "shutdown /s /t 60"], agent: ["Give an agent a task", "Task", "Write the daily report"],
+    dictate: ["Start dictating", "", ""] };
   const command = (at = -1) => {
     const all = given("commands") || [], was = all[at] || { say: "", do: "open", what: "", ask: false };
     const say = h("input", { type: "text", value: was.say, autofocus: true, placeholder: "play music, music please", spellcheck: "false" });
     const does = h("select", { onchange: () => label() }, Object.entries(DOES).map(([value, [text]]) => h("option", { value }, text)));
     const name = h("span"), what = h("input", { type: "text", value: was.what, spellcheck: "false" }), first = h("input", { type: "checkbox" });
-    const label = () => { name.textContent = DOES[does.value][1]; what.placeholder = DOES[does.value][2]; };
+    const field = h("label.field", name, what);
+    const label = () => { name.textContent = DOES[does.value][1]; what.placeholder = DOES[does.value][2]; field.hidden = does.value === "dictate"; };
     does.value = was.do; first.checked = was.ask; label();
     dialog(false, h("h2", at < 0 ? "New command" : "Change the command"), h("label.field", h("span", "When you say"), say),
       h("p.hint", "Separate several ways to say it by commas. A * stands for any words, and a * below takes them: \"search for *\" with https://www.google.com/search?q=*"),
-      h("label.field", h("span", "Voice will"), does), h("label.field", name, what), h("label.check", first, "Ask me first"),
+      h("label.field", h("span", "Voice will"), does), field, h("label.check", first, "Ask me first"),
       h("div.actions", h("button.btn", { type: "button", onclick: () => shut() }, "Cancel"), btn("Save", async () => {
         const made = { say: say.value, do: does.value, what: what.value, ask: first.checked };
         await set("commands", at < 0 ? [...all, made] : all.map((one, i) => i === at ? made : one)); shut(); toast("Saved");
@@ -678,7 +680,7 @@ function voice() {
   };
   const commands = () => {
     const all = given("commands") || [];
-    return [all.length ? all.map((one, i) => row(one.say, `${DOES[one.do][0]}: ${one.what}${one.ask ? " (asks first)" : ""}`, btn("Change", () => command(i), "quiet", { "aria-label": `Change ${one.say}`, "data-k": `Change ${one.say}` }),
+    return [all.length ? all.map((one, i) => row(one.say, `${DOES[one.do][0]}${one.what ? `: ${one.what}` : ""}${one.ask ? " (asks first)" : ""}`, btn("Change", () => command(i), "quiet", { "aria-label": `Change ${one.say}`, "data-k": `Change ${one.say}` }),
       btn("Remove", async () => { await set("commands", all.filter((_, n) => n !== i)); toast("Removed"); }, "quiet", { "aria-label": `Remove ${one.say}`, "data-k": `Remove ${one.say}` }))) : h("p.empty", "None yet"),
       h("div.actions", btn("Add a command", () => command()))];
   };

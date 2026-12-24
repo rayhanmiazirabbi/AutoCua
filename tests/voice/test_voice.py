@@ -1416,3 +1416,23 @@ def test_a_wrong_model_is_not_kept(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="not the file"):
         setup._speaker(tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+def test_a_command_starts_dictation():
+    own = checked([{"say": "take a note", "do": "dictate", "what": "ignored"}])
+    assert own == [{"say": "take a note", "do": "dictate", "what": "", "ask": False}]
+    shown, started = [], []
+    made = Commands(FakeServer(), APPS, shown.append, own=own, dictate=lambda: started.append(True))
+    made.start()
+    made.take("Take a note.", "you")
+    until(lambda: started)
+    made.close()
+    assert shown == []          # the dictation shows itself
+
+
+def test_dictation_that_a_command_starts_stays_open(make):
+    board = FakeKeyboard()
+    one = make(Saying("One.", "Stop listening."), dictation=Dictation(board, words=DICTATION))
+    one.start_dictation()
+    until(lambda: one.shown and one.shown[-1].state == "done", 12)
+    assert board.text == "One. " and one.mic.opened == one.mic.closed == 1

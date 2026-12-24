@@ -24,7 +24,7 @@ _KINDS = (
 )
 _POLITE = re.compile(r"^(?:(?:please|hey|ok|okay|autocua|can you|could you|would you)\s+)+|(?:\s+please)+$")
 DOES = {"open": "a program, file, folder or web address", "keys": "keys, like Ctrl+Shift+T", "type": "a text to type where the cursor is",
-        "run": "a command line", "agent": "a task for an agent"}
+        "run": "a command line", "agent": "a task for an agent", "dictate": "nothing more: it starts dictating"}
 MOST = 200                      # commands
 
 
@@ -66,7 +66,9 @@ def checked(given: Any) -> list[dict[str, Any]]:
             raise ValueError("Say which words start the command.")
         if does not in DOES:
             raise ValueError(f"do is one of {', '.join(DOES)}.")
-        if not what or len(what) > 2000 or (does != "type" and any(ord(c) < 32 for c in what)):
+        if does == "dictate":
+            what = ""
+        elif not what or len(what) > 2000 or (does != "type" and any(ord(c) < 32 for c in what)):
             raise ValueError(f"This needs {DOES[does]}.")
         if does == "keys":
             keys_of(what)

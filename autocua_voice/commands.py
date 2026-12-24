@@ -32,13 +32,14 @@ NO_MODEL = "No command is like that. Without a model only commands work."
 class Commands:
     def __init__(self, server: Server, apps: Apps, show: Callable[[Shown], None], busy: Callable[[], bool] = lambda: False,
                  open_app: Callable[[str], None] = launch, say: Callable[[str], None] = lambda line: None,
-                 always_ask: bool = False, aloud: Callable[[str], None] = lambda text: None, own: list[dict[str, Any]] | None = None, keyboard: Any = None, **agent: str):
+                 always_ask: bool = False, aloud: Callable[[str], None] = lambda text: None, own: list[dict[str, Any]] | None = None, keyboard: Any = None,
+                 dictate: Callable[[], None] = lambda: None, **agent: str):
         """`busy`: the overlay is needed for a turn. `say`: for whoever looks at the console. `always_ask`: before each
-        agent. `aloud` says what an agent answers. `own`: the user's commands, as in config. `keyboard`: for those that type. `agent`: provider, model and mode of the
+        agent. `aloud` says what an agent answers. `own`: the user's commands, as in config. `keyboard`: for those that type. `dictate` starts a dictation. `agent`: provider, model and mode of the
         runs. Without a model, or a key for it, there are only commands."""
         self.server, self.apps, self.show, self.busy, self.open_app, self.agent = server, apps, show, busy, open_app, agent
         self.say, self.always_ask, self.aloud = say, always_ask, aloud
-        self.own, self.keyboard = own or [], keyboard
+        self.own, self.keyboard, self.dictate = own or [], keyboard, dictate
         self.job = ""                   # the run that was started by voice last, while it goes
         self._work: queue.Queue[str | None] = queue.Queue()
         self._thread = threading.Thread(target=self._run, name="commands", daemon=True)
@@ -112,7 +113,8 @@ class Commands:
                 return
             text = given
             try:
-                self._tell(text, self._do(text))
+                if note := self._do(text):      # "": what it started shows itself
+                    self._tell(text, note)
             except Trouble as e:
                 self._tell(text, str(e), bad=True)
             except Exception as e:
@@ -155,6 +157,9 @@ class Commands:
     def _do_own(self, own: Match) -> str:
         if own.do == "agent":
             return self._have_done(own.what)
+        if own.do == "dictate":
+            self.dictate()
+            return ""
         if own.do == "open":
             if app := self.apps.find(own.what):
                 self.open_app(app[1])

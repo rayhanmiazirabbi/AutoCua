@@ -97,7 +97,8 @@ def _run(given: argparse.Namespace) -> int:
                 asking=lambda: listener.asking, dictate=dictate)
     keyboard = Keyboard(keys)
     commands = Commands(server, Apps(), show, lambda: listener.listening, say=_say, always_ask=given.ask_first == "always",
-                        aloud=aloud.say if given.aloud else lambda text: None, own=given.commands, keyboard=keyboard, provider=given.provider, model=given.model, mode=given.mode)
+                        aloud=aloud.say if given.aloud else lambda text: None, own=given.commands, keyboard=keyboard,
+                        dictate=lambda: listener.start_dictation(), provider=given.provider, model=given.model, mode=given.mode)
     listener = Listener(recognizer, Mic(given.mic), show, heard, check, commands.question, is_stop,
                         Dictation(keyboard, given.dictate_when == "live", given.dictate_enter, given.dictate_copy, given.dictate_space,
                                   given.dictate_words, wording, given.dictate_edits, given.dictate_programs,

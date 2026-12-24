@@ -94,6 +94,12 @@ class Listener:
     def key(self, what: str, at: float) -> None:
         self._queue.put((what, at))
 
+    def start_dictation(self) -> None:
+        """As a tap of its shortcut: it stays open."""
+        now = time.monotonic()
+        self.key("dictate", now)
+        self.key("up", now)
+
     def _mic(self, on: bool) -> None:
         if on and not self._open:
             self._opening += 1

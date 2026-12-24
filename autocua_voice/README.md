@@ -58,8 +58,8 @@ for each phrase which one was spoken, so you can change between them. `en`, `bn`
 
 On the Voice page, or as `commands` in `settings.json`: `{"say": "search for *, look up *", "do": "open", "what": "https://www.google.com/search?q=*", "ask": false}`
 
-- `do` is `open` (a program, file, folder or web address), `keys` (`Ctrl+Shift+T`, `Volume Up`), `type` (a text), `run` (a command line)
-  or `agent` (a task). `ask` asks before it is done.
+- `do` is `open` (a program, file, folder or web address), `keys` (`Ctrl+Shift+T`, `Volume Up`), `type` (a text), `run` (a command line),
+  `agent` (a task) or `dictate` (starts dictation, which stays open as after a tap; `what` is `""`). `ask` asks before it is done.
 - `*` stands for any words. They can go into a text, a task or a web address, never into a command line.
 - Something that is only similar to a command is asked about: "Did you mean". Stop cannot be given another meaning.
 
